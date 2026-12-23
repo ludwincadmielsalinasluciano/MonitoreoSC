@@ -1,0 +1,36 @@
+# Gradle y Kotlin
+.gradle/
+.kotlin/
+build/
+*/build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Nativos / CMake / Binarios compilados
+native/build*/
+native/third_party/_deps/
+*.exe
+*.dll
+*.so
+*.dylib
+*.a
+*.o
+*.obj
+*.pdb
+*.ilk
+
+# Android
+*.apk
+*.aab
+captures/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+desktop.ini
