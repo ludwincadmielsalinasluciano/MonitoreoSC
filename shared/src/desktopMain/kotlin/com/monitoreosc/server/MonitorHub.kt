@@ -1,28 +1,37 @@
 package com.monitoreosc.server
 
+import com.monitoreosc.engine.LatencyProfile
+import com.monitoreosc.model.AssistRequest
 import com.monitoreosc.model.BankRequest
 import com.monitoreosc.model.ChannelSettings
 import com.monitoreosc.model.ChannelView
 import com.monitoreosc.model.CONTROL_PORT
+import com.monitoreosc.model.CopyRequest
 import com.monitoreosc.model.DiscoveryReply
 import com.monitoreosc.model.EditRequest
 import com.monitoreosc.model.EditResponse
 import com.monitoreosc.model.FxSettings
+import com.monitoreosc.model.GroupLayout
 import com.monitoreosc.model.HelloRequest
 import com.monitoreosc.model.HelloResponse
 import com.monitoreosc.model.MAX_CABLE_PAIRS
 import com.monitoreosc.model.MAX_CHANNELS
+import com.monitoreosc.model.MAX_EDITS
+import com.monitoreosc.model.MAX_GROUP_NAME
 import com.monitoreosc.model.MAX_MUSICIANS
 import com.monitoreosc.model.MetersResponse
 import com.monitoreosc.model.MixEdit
 import com.monitoreosc.model.MixSettings
 import com.monitoreosc.model.MusicianState
 import com.monitoreosc.model.PROTOCOL_VERSION
+import com.monitoreosc.model.PersonView
 import com.monitoreosc.model.apply
 import com.monitoreosc.model.cleanText
 import com.monitoreosc.model.compileSends
 import com.monitoreosc.model.dbToGain
 import com.monitoreosc.model.isStereoRight
+import com.monitoreosc.model.replacedBy
+import com.monitoreosc.model.withGroupsOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +49,16 @@ class HubException(val status: Int, val code: String, message: String) : Excepti
 
 enum class RunState { Stopped, Starting, Running, Recovering }
 
+/** Un teléfono, navegador o PC que entró como músico. */
+data class SessionInfo(
+    /** false = solo controla. */
+    val audio: Boolean,
+    /** Colchón que usa; null si no recibe audio o su versión no lo informa. */
+    val latency: LatencyProfile? = null,
+    /** Músico al que está ayudando. */
+    val helping: String? = null,
+)
+
 data class HubState(
     val settings: ServerSettings = ServerSettings(),
     val show: Show = Show(),
@@ -49,8 +68,8 @@ data class HubState(
     val labels: List<String> = emptyList(),
     /** Qué músico ocupa cada una de las 16 mezclas. */
     val seats: List<String?> = List(MAX_MUSICIANS) { null },
-    /** Músicos con un teléfono o navegador que ha hablado con el servidor, y si reciben audio. */
-    val sessions: Map<String, Boolean> = emptyMap(),
+    /** Músicos con un teléfono o navegador que ha hablado con el servidor. */
+    val sessions: Map<String, SessionInfo> = emptyMap(),
     val boards: List<String> = emptyList(),
     val boardName: String = "",
     val httpPort: Int = 0,
@@ -81,6 +100,13 @@ class MonitorHub(
 ) : AutoCloseable {
     private class Session(val token: String, val musicianId: String, val audio: Boolean, val slot: Int, var lastContact: Long) {
         var poll = 0
+        /** A quién ayuda; null si mueve su propia mezcla. */
+        var helping: String? = null
+        /** Última revisión con algo que esta sesión no hizo y debe recibir. */
+        var news = 0L
+        var latency: LatencyProfile? = null
+        /** Dueño de la mezcla que ve, oye y mueve. */
+        val viewing get() = helping ?: musicianId
     }
 
     private class PinFailures(var count: Int, val since: Long)
@@ -94,7 +120,9 @@ class MonitorHub(
     private val pinFailures = HashMap<String, PinFailures>()
     private var rev = 1L
     private var layoutRev = 1L
-    private val foreignRev = HashMap<String, Long>()
+    private val publicIds = HashMap<String, String>()
+    private val links = LinkMonitor(nowMs)
+    private var readySince = 0L
     private var saveTask: ScheduledFuture<*>? = null
     private var lastRestart = 0L
     private var closed = false
@@ -170,6 +198,7 @@ class MonitorHub(
     }
 
     private fun onEngineReady() {
+        readySince = nowMs()
         val labels = engine.channelLabels()
         val count = engine.stats().channels.coerceIn(1, MAX_CHANNELS)
         val settings = _state.value.settings.copy(lastLabels = List(count) { labels.getOrNull(it).orEmpty() })
@@ -196,6 +225,7 @@ class MonitorHub(
 
     /** Vigila la fuente: si el driver ASIO se cae (cable USB, cambio de frecuencia), se vuelve a abrir solo. */
     internal fun tick() {
+        sampleLinks()
         val current = _state.value
         val watched = current.run == RunState.Recovering ||
             (current.run == RunState.Running && current.settings.source == SourceKind.Asio && !engine.stats().sourceConnected)
@@ -261,7 +291,7 @@ class MonitorHub(
     fun setGroupName(group: Int, name: String) = lock.withLock {
         val show = _state.value.show
         if (group !in show.groupNames.indices) return@withLock
-        setShow(show.copy(groupNames = show.groupNames.toMutableList().also { it[group] = cleanText(name, 20) }))
+        setShow(show.copy(groupNames = show.groupNames.toMutableList().also { it[group] = cleanText(name, MAX_GROUP_NAME) }))
         bumpLayout()
     }
 
@@ -275,16 +305,24 @@ class MonitorHub(
     fun addMusician(name: String): String = lock.withLock {
         val profile = MusicianProfile("$RESERVED${UUID.randomUUID()}", uniqueName(name, null), lastSeen = System.currentTimeMillis())
         setShow(_state.value.show.let { it.copy(musicians = trimmed(it.musicians) + profile) })
+        bumpLayout()
         profile.id
     }
 
-    fun renameMusician(id: String, name: String) = changeProfile(id) { it.copy(name = uniqueName(name, id)) }
+    fun renameMusician(id: String, name: String) = lock.withLock {
+        changeProfile(id) { it.copy(name = uniqueName(name, id)) }
+        bumpLayout()
+    }
 
     fun removeMusician(id: String) = lock.withLock {
+        sessions.values.filter { it.helping == id }.forEach { setHelping(it, null) }
         val slot = _state.value.seatOf(id)
         if (slot >= 0) unseat(slot)
         setShow(_state.value.show.let { s -> s.copy(musicians = s.musicians.filter { it.id != id }) })
+        if (isHelper(id)) updateSettings { it.copy(helpers = it.helpers - id) }
+        links.forget(id)
         syncCable()
+        bumpLayout()
     }
 
     /** Saca a un músico de la sesión pero conserva su mezcla. */
@@ -292,6 +330,24 @@ class MonitorHub(
         val slot = _state.value.seatOf(id)
         if (slot >= 0) unseat(slot)
         syncCable()
+        bumpLayout()
+    }
+
+    /** Permite que su teléfono ajuste la mezcla de los demás. Es de la persona, no del tablero. */
+    fun setHelper(id: String, on: Boolean) = lock.withLock {
+        // Un perfil preparado lo toma el primero que entre con ese nombre: no puede llevar permisos.
+        if (profile(id) == null || id.startsWith(RESERVED) || on == isHelper(id)) return@withLock
+        updateSettings { it.copy(helpers = if (on) it.helpers + id else it.helpers - id) }
+        if (!on) sessions.values.filter { it.musicianId == id }.forEach { setHelping(it, null) }
+        bumpForeign(id)
+    }
+
+    /** Cambia el colchón del teléfono de un músico sin pedírselo. */
+    fun setLatency(id: String, latency: LatencyProfile) = lock.withLock {
+        val session = sessions.values.firstOrNull { it.musicianId == id && it.audio } ?: return@withLock
+        session.latency = latency
+        publishSessions()
+        bumpForeign(id)
     }
 
     fun setCablePair(id: String, pair: Int) = lock.withLock {
@@ -317,7 +373,7 @@ class MonitorHub(
     /** Modo espejo: el técnico mueve la mezcla de un músico, incluso los canales bloqueados. */
     fun editMix(id: String, edit: MixEdit) = lock.withLock {
         val profile = profile(id) ?: return@withLock
-        storeMix(profile, profile.mix.apply(edit))
+        storeMix(profile, profile.mix.apply(edit, shared = sharedGroups()))
         bumpForeign(id)
     }
 
@@ -326,6 +382,25 @@ class MonitorHub(
         val to = profile(toId) ?: return@withLock
         storeMix(to, from.mix)
         bumpForeign(toId)
+    }
+
+    /** Copia solo cómo tiene ordenados los grupos; los volúmenes de `toId` no cambian. */
+    fun copyGroups(fromId: String, toId: String) = lock.withLock {
+        val from = profile(fromId) ?: return@withLock
+        val to = profile(toId) ?: return@withLock
+        storeMix(to, to.mix.withGroupsOf(from.mix.layout, emptySet(), sharedGroups()))
+        bumpForeign(toId)
+    }
+
+    /** Cómo le ha ido a la conexión de un músico en los últimos minutos. */
+    fun health(id: String): LinkHealth? = links.health(id)
+
+    /** Guarda en un archivo cómo le fue a cada músico desde que se abrió el programa. */
+    fun saveLinkReport(): Result<String> = runCatching {
+        val s = _state.value
+        val totals = links.totals()
+        val people = s.show.musicians.mapNotNull { m -> totals[m.id]?.let { m.name to it } }.sortedBy { it.first.lowercase() }
+        store.saveReport(LinkReport.text(s.settings.serverName, people, engine.stats())).toString()
     }
 
     // ------------------------------------------------------------------ tableros
@@ -365,6 +440,8 @@ class MonitorHub(
         }
         setShow(next.copy(musicians = next.musicians.filter { it.id !in taken } + kept))
         _state.value = _state.value.copy(boardName = name)
+        sessions.values.filter { s -> s.helping?.let { profile(it) } == null }.forEach { it.helping = null }
+        publishSessions()
         _state.value.show.musicians.filter { it.cablePair > 0 }.forEach { runCatching { seat(it.id) } }
         pushEverything()
         bumpLayout()
@@ -407,13 +484,16 @@ class MonitorHub(
             throw e
         }
 
-        sessions.values.removeAll { it.musicianId == profile.id }
+        if (reserved != null) sessions.values.filter { it.helping == reserved.id }.forEach { it.helping = profile.id }
+        dropSessions { it.musicianId == profile.id }
         val token = newToken()
-        sessions[token] = Session(token, profile.id, request.audio, slot, nowMs())
+        sessions[token] = Session(token, profile.id, request.audio, slot, nowMs()).also {
+            it.latency = if (request.audio) LatencyProfile.of(request.latency) else null
+        }
         engine.setToken(slot, if (request.audio) token.toULong(16).toLong() else 0L)
         syncCable()
         publishSessions()
-        changed.signalAll()
+        bumpLayout()
         HelloResponse(token, settings.serverName, engine.port().takeIf { it > 0 } ?: settings.udpPort, slot, profile.name)
     }
 
@@ -423,27 +503,60 @@ class MonitorHub(
         val turn = ++session.poll
         changed.signalAll() // suelta la consulta anterior de este mismo músico
         var left = TimeUnit.MILLISECONDS.toNanos(waitMs)
-        while (latestFor(session.musicianId) <= seenRev && left > 0 && turn == session.poll && !closed) {
+        while (latestFor(session) <= seenRev && left > 0 && turn == session.poll && !closed) {
             left = changed.awaitNanos(left)
             if (sessions[token] !== session) throw expired()
         }
         session.lastContact = nowMs()
-        musicianState(session.musicianId)
+        musicianState(session)
     }
 
     fun edit(token: String, request: EditRequest): EditResponse = lock.withLock {
         val session = session(token)
         if (request.edits.size > MAX_EDITS) throw HubException(400, "cambios", "Demasiados cambios a la vez.")
-        val profile = profile(session.musicianId) ?: throw expired()
-        val locked = _state.value.show.channels.indices.filter { _state.value.show.channels[it].locked }.toSet()
-        storeMix(profile, request.edits.fold(profile.mix) { mix, e -> mix.apply(e, locked) })
+        val profile = owner(session, request.person)
         rev++
+        if (request.edits.isNotEmpty()) {
+            val locked = lockedFor(session, profile)
+            val shared = sharedGroups()
+            storeMix(profile, request.edits.fold(profile.mix) { mix, e -> mix.apply(e, locked, shared) })
+            // Los demás que miran esta mezcla sí deben enterarse; quien la movió ya la tiene en pantalla.
+            sessions.values.filter { it !== session && it.viewing == profile.id }.forEach { it.news = rev }
+            if (sessions.values.any { it.news == rev }) changed.signalAll()
+        }
+        LatencyProfile.of(request.latency)?.takeIf { session.audio && it != session.latency }?.let {
+            session.latency = it
+            publishSessions()
+        }
         respond(session, request.rev)
+    }
+
+    /** Desde aquí este teléfono ve, oye y mueve la mezcla de otro músico, hasta que vuelva a la suya. */
+    fun assist(token: String, request: AssistRequest): EditResponse = lock.withLock {
+        val session = session(token)
+        val target = if (request.person.isEmpty()) null else owner(session, request.person).id
+        setHelping(session, target?.takeIf { it != session.musicianId })
+        EditResponse(rev)
+    }
+
+    /** Cualquiera puede partir de la mezcla de un compañero; la del compañero no se toca. */
+    fun copy(token: String, request: CopyRequest): EditResponse = lock.withLock {
+        val session = session(token)
+        val to = owner(session, request.person)
+        val from = profile(if (request.from.isEmpty()) session.musicianId else privateId(request.from).orEmpty()) ?: throw unknownPerson()
+        val locked = lockedFor(session, to)
+        when (request.what) {
+            CopyRequest.MIX -> storeMix(to, to.mix.replacedBy(from.mix, locked, sharedGroups()))
+            CopyRequest.GROUPS -> storeMix(to, to.mix.withGroupsOf(from.mix.layout, locked, sharedGroups()))
+            else -> throw HubException(400, "accion", "Acción desconocida.")
+        }
+        bumpForeign(to.id)
+        respond(session, 0)
     }
 
     fun bank(token: String, request: BankRequest): EditResponse = lock.withLock {
         val session = session(token)
-        val profile = profile(session.musicianId) ?: throw expired()
+        val profile = owner(session, request.person)
         val name = cleanText(request.name, 24)
         if (name.isBlank()) throw HubException(400, "nombre", "Escribe un nombre.")
         when (request.action) {
@@ -455,8 +568,7 @@ class MonitorHub(
             }
             BankRequest.LOAD -> {
                 val saved = profile.banks[name] ?: throw HubException(404, "banco", "Esa mezcla ya no existe.")
-                val channels = _state.value.show.channels
-                storeMix(profile, saved.copy(sends = saved.sends.mapIndexed { i, s -> if (channels[i].locked) profile.mix.sends[i] else s }))
+                storeMix(profile, profile.mix.replacedBy(saved, lockedFor(session, profile), sharedGroups()))
             }
             BankRequest.DELETE -> changeProfile(profile.id) { it.copy(banks = it.banks - name) }
             else -> throw HubException(400, "accion", "Acción desconocida.")
@@ -466,18 +578,22 @@ class MonitorHub(
     }
 
     fun meters(token: String): MetersResponse {
-        val slot = lock.withLock { session(token).also { it.lastContact = nowMs() }.slot }
+        val slot = lock.withLock {
+            val session = session(token)
+            _state.value.seatOf(session.viewing).takeIf { it >= 0 } ?: session.slot
+        }
         val m = engine.meters()
         return MetersResponse(m.take(MAX_CHANNELS).map(::round3), round3(m[MAX_CHANNELS + slot]), engine.stats().sourceConnected)
     }
 
     fun leave(token: String): EditResponse = lock.withLock {
-        val session = sessions.remove(token)
+        val session = sessions[token]
         if (session != null) {
+            dropSessions { it === session }
             engine.setToken(session.slot, 0)
             if ((profile(session.musicianId)?.cablePair ?: 0) == 0) setSeat(session.slot, null)
             publishSessions()
-            changed.signalAll()
+            bumpLayout()
         }
         EditResponse(rev)
     }
@@ -540,39 +656,116 @@ class MonitorHub(
 
     private fun storeMix(old: MusicianProfile, mix: MixSettings) {
         changeProfile(old.id) { it.copy(mix = mix) }
-        val slot = _state.value.seatOf(old.id)
-        if (slot >= 0) pushMix(slot, mix, old.mix)
+        // La oye su dueño y también quien lo esté ayudando.
+        for (slot in _state.value.seats.indices) if (heardIn(slot)?.id == old.id) pushMix(slot, mix, old.mix)
+    }
+
+    /** Músico cuya mezcla suena en un lugar: la propia, o la de aquel a quien ayuda. */
+    private fun heardIn(slot: Int): MusicianProfile? {
+        val id = _state.value.seats[slot] ?: return null
+        return profile(sessions.values.firstOrNull { it.slot == slot }?.helping ?: id)
+    }
+
+    private fun setHelping(session: Session, target: String?) {
+        val before = session.helping
+        if (before == target) return
+        session.helping = target
+        heardIn(session.slot)?.let { pushMix(session.slot, it.mix, null) }
+        session.news = ++rev
+        // Los dos ven en su pantalla si alguien los está ayudando.
+        listOfNotNull(before, target).forEach(::bumpForeign)
+        publishSessions()
+        changed.signalAll()
+    }
+
+    /** Quita sesiones. Si alguna ayudaba a otro, su lugar vuelve a sonar con la mezcla de su dueño. */
+    private fun dropSessions(which: (Session) -> Boolean) {
+        val gone = sessions.values.filter(which)
+        sessions.values.removeAll(gone.toSet())
+        gone.forEach { s ->
+            val helped = s.helping ?: return@forEach
+            heardIn(s.slot)?.let { pushMix(s.slot, it.mix, null) }
+            bumpForeign(helped)
+        }
+    }
+
+    private fun isHelper(id: String) = id in _state.value.settings.helpers
+
+    /** Dueño de la mezcla que una petición quiere tocar. Solo quien tiene permiso puede nombrar a otro. */
+    private fun owner(session: Session, person: String): MusicianProfile {
+        if (person.isEmpty()) return profile(session.musicianId) ?: throw expired()
+        if (!isHelper(session.musicianId)) throw HubException(403, "permiso", "El técnico no te ha dado permiso para ajustar otras mezclas.")
+        return privateId(person)?.let(::profile) ?: throw unknownPerson()
+    }
+
+    private fun unknownPerson() = HubException(404, "musico", "Ese músico ya no está en la lista.")
+
+    /** Lo que `session` no puede mover en la mezcla de `owner`: en la ajena trabaja como técnico. */
+    private fun lockedFor(session: Session, owner: MusicianProfile): Set<Int> {
+        if (owner.id != session.musicianId) return emptySet()
+        val channels = _state.value.show.channels
+        return channels.indices.filter { channels[it].locked }.toSet()
+    }
+
+    private fun sharedGroups() = _state.value.show.let { s -> GroupLayout(s.channels.map { it.group }, s.groupNames) }
+
+    /** El id de un músico es la llave de su mezcla. A los demás teléfonos solo se les da este resumen. */
+    private fun publicId(id: String): String = publicIds.getOrPut(id) {
+        MessageDigest.getInstance("SHA-256").digest("${_state.value.settings.serverId}:$id".toByteArray())
+            .take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    private fun privateId(public: String): String? = _state.value.show.musicians.firstOrNull { publicId(it.id) == public }?.id
+
+    private fun sampleLinks() = lock.withLock {
+        // Al arrancar, los teléfonos tardan un instante en volver a hablar: no es culpa de su red.
+        if (_state.value.run != RunState.Running || nowMs() - readySince < 2000) return@withLock
+        sessions.values.filter { it.audio }.forEach { s ->
+            val link = engine.link(s.slot)
+            if (link.connected || nowMs() - s.lastContact < CONTACT_TIMEOUT_MS) links.sample(s.musicianId, link)
+        }
     }
 
     private fun session(token: String): Session = sessions[token]?.also { it.lastContact = nowMs() } ?: throw expired()
 
     private fun expired() = HubException(401, "sesion", "La sesión terminó. Vuelve a entrar.")
 
-    private fun latestFor(id: String) = maxOf(layoutRev, foreignRev[id] ?: 0)
+    private fun latestFor(session: Session) = maxOf(layoutRev, session.news)
 
     private fun respond(session: Session, seenRev: Long) =
-        EditResponse(if (latestFor(session.musicianId) <= seenRev) rev else seenRev, rev)
+        EditResponse(if (latestFor(session) <= seenRev) rev else seenRev, rev)
 
     private fun bumpLayout() {
         layoutRev = ++rev
         changed.signalAll()
     }
 
+    /** Cambió algo de `id` que no hizo él: lo reciben su teléfono y quien esté mirando su mezcla. */
     private fun bumpForeign(id: String) {
-        foreignRev[id] = ++rev
+        rev++
+        sessions.values.filter { it.musicianId == id || it.viewing == id }.forEach { it.news = rev }
         changed.signalAll()
     }
 
-    private fun musicianState(id: String): MusicianState {
+    private fun musicianState(session: Session): MusicianState {
         val s = _state.value
-        val profile = profile(id) ?: throw expired()
+        val self = profile(session.musicianId) ?: throw expired()
+        val profile = profile(session.viewing) ?: throw expired()
+        val helping = profile.id != self.id
         val channels = s.visibleChannels().filter { !s.show.channels[it].hidden }.map {
             val c = s.show.channels[it]
             ChannelView(it, s.channelName(it), c.icon, c.stereo && it + 1 < s.channelCount, c.group, c.locked)
         }
         return MusicianState(
             rev, s.settings.serverName, s.running, s.run != RunState.Recovering, channels, s.show.groupNames,
-            profile.mix, profile.banks.keys.sortedBy { it.lowercase() }, profile.cablePair,
+            profile.mix, profile.banks.keys.sortedBy { it.lowercase() }, self.cablePair,
+            person = if (helping) publicId(profile.id) else "",
+            personName = if (helping) profile.name else "",
+            helper = isHelper(self.id),
+            helpedBy = sessions.values.firstOrNull { it.helping == self.id }?.let { profile(it.musicianId)?.name }.orEmpty(),
+            people = s.show.musicians.filter { it.id != self.id }.map { PersonView(publicId(it.id), it.name, isOnline(it.id)) }
+                .sortedWith(compareBy({ !it.online }, { it.name.lowercase() })),
+            latency = session.latency?.name.orEmpty(),
         )
     }
 
@@ -609,7 +802,8 @@ class MonitorHub(
     /** Evita que los perfiles crezcan sin fin; nunca borra a quien está dentro ni a quien tiene cable. */
     private fun trimmed(list: List<MusicianProfile>): List<MusicianProfile> {
         if (list.size < MAX_PROFILES) return list
-        val oldest = list.filter { it.id !in _state.value.seats && it.cablePair == 0 }.minByOrNull { it.lastSeen } ?: return list
+        val helped = sessions.values.mapNotNull { it.helping }
+        val oldest = list.filter { it.id !in _state.value.seats && it.cablePair == 0 && it.id !in helped }.minByOrNull { it.lastSeen } ?: return list
         return list - oldest
     }
 
@@ -635,7 +829,7 @@ class MonitorHub(
     }
 
     private fun unseat(slot: Int) {
-        sessions.values.removeAll { it.slot == slot }
+        dropSessions { it.slot == slot }
         engine.setToken(slot, 0)
         setSeat(slot, null)
         publishSessions()
@@ -647,7 +841,7 @@ class MonitorHub(
     }
 
     private fun publishSessions() {
-        _state.value = _state.value.copy(sessions = sessions.values.associate { it.musicianId to it.audio })
+        _state.value = _state.value.copy(sessions = sessions.values.associate { it.musicianId to SessionInfo(it.audio, it.latency, it.helping) })
     }
 
     private fun syncCable() {
@@ -673,7 +867,7 @@ class MonitorHub(
     }
 
     private fun pushAllMixes() {
-        _state.value.seats.forEachIndexed { slot, id -> id?.let { profile(it) }?.let { pushMix(slot, it.mix, null) } }
+        for (slot in _state.value.seats.indices) heardIn(slot)?.let { pushMix(slot, it.mix, null) }
     }
 
     private fun pushMix(slot: Int, mix: MixSettings, old: MixSettings?) {
@@ -708,7 +902,6 @@ class MonitorHub(
         const val RESERVED = "reservado-"
         const val MAX_BANKS = 12
         const val MAX_PROFILES = 64
-        const val MAX_EDITS = 128
         const val MAX_PIN_FAILURES = 5
         const val PIN_WINDOW_MS = 60_000L
         const val CONTACT_TIMEOUT_MS = 15_000L

@@ -71,6 +71,8 @@ data class MusicianLink(
     val jitterMs: Double = 0.0,
     val outputLatencyMs: Double = 0.0,
     val rttMs: Double = 0.0,
+    /** Veces que su equipo no dio abasto con el sonido, aparte de la red. −1 = no lo informa. */
+    val deviceGlitches: Long = -1,
 ) {
     val lossPercent get() = if (framesPlayed + framesLost == 0L) 0.0 else 100.0 * framesLost / (framesPlayed + framesLost)
     val totalLatencyMs get() = rttMs / 2 + bufferMs + outputLatencyMs + 5.0
@@ -153,7 +155,7 @@ object NativeServer : ServerEngine {
     override fun link(slot: Int): MusicianLink {
         val v = nativeReadLink(slot)
         return MusicianLink(
-            v[0] > 0.5, v[1].toInt(), v[2].toLong(), v[3].toLong(), v[4].toLong(), v[5].toLong(), v[6], v[7], v[8], v[9],
+            v[0] > 0.5, v[1].toInt(), v[2].toLong(), v[3].toLong(), v[4].toLong(), v[5].toLong(), v[6], v[7], v[8], v[9], v[10].toLong(),
         )
     }
 

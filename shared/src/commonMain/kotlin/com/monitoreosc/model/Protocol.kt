@@ -7,6 +7,9 @@ const val CONTROL_PORT = 9942
 const val DISCOVERY_PORT = 9941
 const val PROTOCOL_VERSION = 1
 
+/** Cambios que caben en una petición. El resto espera a la siguiente. */
+const val MAX_EDITS = 128
+
 /** Encabezado con el que cada petición demuestra quién es. Nunca va en la dirección web. */
 const val TOKEN_HEADER = "X-MonitoreoSC-Token"
 
@@ -25,6 +28,8 @@ data class HelloRequest(
     /** false = solo controla (página web o modo cable); no recibe audio por la red. */
     val audio: Boolean = true,
     val version: Int = PROTOCOL_VERSION,
+    /** Colchón elegido en el teléfono (nombre de LatencyProfile), para que el técnico lo vea. */
+    val latency: String = "",
 )
 
 @Serializable
@@ -50,6 +55,10 @@ data class ChannelView(
     val locked: Boolean = false,
 )
 
+/** Otro músico, visto desde un teléfono. `id` no es su clientId: con ese se podría entrar como él. */
+@Serializable
+data class PersonView(val id: String, val name: String, val online: Boolean = false)
+
 @Serializable
 data class MusicianState(
     val rev: Long,
@@ -62,10 +71,34 @@ data class MusicianState(
     val banks: List<String> = emptyList(),
     /** Salida física asignada (1 = par 1-2), o 0 si escucha por WiFi. */
     val cablePair: Int = 0,
+    /** De quién son `mix` y `banks`. Vacío = de quien pregunta. */
+    val person: String = "",
+    val personName: String = "",
+    /** true si el técnico le permitió ajustar la mezcla de los demás. */
+    val helper: Boolean = false,
+    /** Quién está ajustando su mezcla desde otro teléfono. */
+    val helpedBy: String = "",
+    val people: List<PersonView> = emptyList(),
+    /** Colchón que debe usar el teléfono. El técnico lo puede cambiar desde la PC. */
+    val latency: String = "",
 )
 
+/** `person` es el dueño de la mezcla que se mueve; vacío = la propia. */
 @Serializable
-data class EditRequest(val rev: Long, val edits: List<MixEdit>)
+data class EditRequest(val rev: Long, val edits: List<MixEdit>, val person: String = "", val latency: String = "")
+
+/** Empieza a ver, oír y mover la mezcla de `person`. Vacío = volver a la propia. */
+@Serializable
+data class AssistRequest(val person: String)
+
+/** Trae a la mezcla de `person` la de `from`, completa o solo sus grupos. En los dos, vacío = la propia. */
+@Serializable
+data class CopyRequest(val from: String, val what: String, val person: String = "") {
+    companion object {
+        const val MIX = "mix"
+        const val GROUPS = "groups"
+    }
+}
 
 /**
  * `applied` es la revisión que ya incluye estos cambios. `rev` es la que el músico puede dar por
@@ -75,7 +108,7 @@ data class EditRequest(val rev: Long, val edits: List<MixEdit>)
 data class EditResponse(val rev: Long, val applied: Long = rev)
 
 @Serializable
-data class BankRequest(val action: String, val name: String) {
+data class BankRequest(val action: String, val name: String, val person: String = "") {
     companion object {
         const val SAVE = "save"
         const val LOAD = "load"

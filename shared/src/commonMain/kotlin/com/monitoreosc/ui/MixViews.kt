@@ -21,8 +21,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.monitoreosc.model.ChannelView
+import com.monitoreosc.model.MAX_GROUPS
 import com.monitoreosc.model.MasterSettings
 import com.monitoreosc.model.MixEdit
 import com.monitoreosc.model.MixSettings
@@ -50,21 +53,26 @@ import com.monitoreosc.model.StripSettings
 /** Lista de canales con sus faders. La usan el músico y el técnico en modo espejo. */
 @Composable
 fun MixerList(
-    channels: List<ChannelView>, groupNames: List<String>, mix: MixSettings, meters: () -> FloatArray,
+    allChannels: List<ChannelView>, sharedNames: List<String>, mix: MixSettings, meters: () -> FloatArray,
     canMoveLocked: Boolean, onEdit: (MixEdit) -> Unit, modifier: Modifier = Modifier,
 ) {
     var filter by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf<Int?>(null) }
+    var grouping by remember { mutableStateOf(false) }
+    val layout = mix.layout
+    val channels = if (layout == null) allChannels else allChannels.map { it.copy(group = layout.groups[it.index]) }
+    val groupNames = layout?.names ?: sharedNames
     val groups = channels.map { it.group }.filter { it > 0 }.distinct().sorted()
     if (filter != 0 && filter !in groups) filter = 0
     val shown = if (filter == 0) channels else channels.filter { it.group == filter }
     val soloed = mix.sends.withIndex().any { (i, s) -> s.solo && channels.any { it.index == i } }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (groups.isNotEmpty()) {
+        if (channels.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Choice("Todos", filter == 0) { filter = 0 }
+                if (groups.isNotEmpty()) Choice("Todos", filter == 0) { filter = 0 }
                 groups.forEach { g -> Choice(groupName(groupNames, g), filter == g, Msc.group(g)) { filter = g } }
+                QuietButton(if (groups.isEmpty()) "Agrupar canales" else "Editar grupos", { grouping = true })
             }
         }
         if (filter > 0) {
@@ -92,6 +100,42 @@ fun MixerList(
         val ch = channels.firstOrNull { it.index == index }
         if (ch == null) open = null
         else ChannelDialog(ch, mix.sends[index], ch.locked && !canMoveLocked, onEdit) { open = null }
+    }
+    if (grouping) SheetDialog("Grupos de esta mezcla", { grouping = false }) {
+        Hint("Cada grupo se sube, baja o silencia con un solo control. Agrupar no cambia los volúmenes ni afecta a los demás músicos.")
+        GroupEditor(channels, groupNames, canMoveLocked, { ch, g -> onEdit(MixEdit.assign(ch, g)) }, { g, name -> onEdit(MixEdit.groupName(g, name)) })
+        if (layout != null) QuietButton("Volver a los grupos del técnico", { onEdit(MixEdit(MixEdit.TECH_GROUPS)); grouping = false })
+    }
+}
+
+/** Se elige un grupo y se marcan todos sus canales de una vez, sin entrar canal por canal. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun GroupEditor(
+    channels: List<ChannelView>, names: List<String>, canMoveLocked: Boolean,
+    onAssign: (channel: Int, group: Int) -> Unit, onName: (group: Int, name: String) -> Unit,
+) {
+    var group by remember { mutableIntStateOf(1) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        (1..MAX_GROUPS).forEach { g -> Choice(groupName(names, g), group == g, Msc.group(g)) { group = g } }
+    }
+    BoundField("Nombre del grupo", names.getOrNull(group - 1).orEmpty(), group, Modifier.fillMaxWidth(), "Batería, voces…") { onName(group, it) }
+    Column {
+        channels.forEach { ch ->
+            val here = ch.group == group
+            val enabled = !ch.locked || canMoveLocked
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(here, enabled = enabled, role = Role.Checkbox) { onAssign(ch.index, if (it) group else 0) },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Checkbox(here, onCheckedChange = null, enabled = enabled)
+                Box(Modifier.size(width = 4.dp, height = 26.dp).background(Msc.group(ch.group), RoundedCornerShape(2.dp)))
+                Text((if (ch.icon.isEmpty()) "" else ch.icon + " ") + ch.name, Modifier.weight(1f), fontSize = 15.sp, color = if (enabled) Msc.text else Msc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val note = if (!enabled) "Fijo" else if (ch.group > 0 && !here) groupName(names, ch.group) else ""
+                if (note.isNotEmpty()) Text(note, fontSize = 13.sp, color = Msc.muted, maxLines = 1)
+            }
+        }
     }
 }
 

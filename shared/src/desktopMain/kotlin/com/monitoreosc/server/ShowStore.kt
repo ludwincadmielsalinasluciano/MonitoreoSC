@@ -4,6 +4,7 @@ import com.monitoreosc.model.ChannelSettings
 import com.monitoreosc.model.CONTROL_PORT
 import com.monitoreosc.model.FxSettings
 import com.monitoreosc.model.MAX_CHANNELS
+import com.monitoreosc.model.MAX_GROUP_NAME
 import com.monitoreosc.model.MAX_GROUPS
 import com.monitoreosc.model.MixSettings
 import com.monitoreosc.model.cleanText
@@ -50,7 +51,7 @@ data class Show(
     fun normalized() = Show(
         format = 1,
         channels = List(MAX_CHANNELS) { (channels.getOrNull(it) ?: ChannelSettings()).sanitized() },
-        groupNames = List(MAX_GROUPS) { cleanText(groupNames.getOrNull(it).orEmpty(), 20) },
+        groupNames = List(MAX_GROUPS) { cleanText(groupNames.getOrNull(it).orEmpty(), MAX_GROUP_NAME) },
         fx = fx.sanitized(),
         musicians = musicians.distinctBy { it.id }.map { m ->
             m.copy(name = cleanText(m.name, 30).ifBlank { "Músico" }, mix = m.mix.normalized(), banks = m.banks.mapValues { it.value.normalized() })
@@ -81,6 +82,8 @@ data class ServerSettings(
     /** Canales vistos la última vez: permiten preparar todo sin la consola conectada. */
     val lastLabels: List<String> = emptyList(),
     val serverId: String = "",
+    /** Quién puede ajustar la mezcla de los demás desde su teléfono. Aquí y no en el tablero: cargar uno viejo no debe devolver permisos. */
+    val helpers: List<String> = emptyList(),
 )
 
 data class ShowVersion(val path: Path, val savedAt: LocalDateTime)
@@ -161,6 +164,13 @@ class ShowStore(val root: Path = defaultRoot()) {
         val dir = Files.createDirectories(versionsDir(BACKUP_NAME))
         write(dir.resolve("${LocalDateTime.now().format(STAMP)}.json"), Show.serializer(), show)
         prune(dir)
+    }
+
+    fun saveReport(text: String, now: LocalDateTime = LocalDateTime.now()): Path {
+        val file = Files.createDirectories(root.resolve("Informes")).resolve("${now.format(STAMP)}.txt")
+        // El Bloc de notas de siempre espera saltos de línea de Windows.
+        file.writeText(text.replace("\n", "\r\n"))
+        return file
     }
 
     fun newRecordingDirectory(now: LocalDateTime = LocalDateTime.now()): Path =

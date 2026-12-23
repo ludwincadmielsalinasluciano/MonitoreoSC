@@ -86,6 +86,30 @@ Equipo: Windows x64, AMD Ryzen 7 7735HS (16 GB RAM), LLVM-MinGW `clang++ 23.1.7`
 - **Decisión:** el programa bloquea su carpeta de datos y avisa si ya hay otra copia abierta.
 - **Motivo:** dos copias se pisarían los tableros.
 
+## D-014 — Grupos propios por músico (2026-12-23)
+- **Decisión:** cada mezcla puede llevar su propia organización de grupos (`MixSettings.layout`). Si no la tiene, usa la del técnico y sigue sus cambios.
+- **Reagrupar no se oye:** al pasar un canal de un grupo a otro, su fader compensa la diferencia de volumen entre los dos. Si sale de un grupo silenciado, sigue en silencio; si entra a uno silenciado, se calla con él. La excepción es un canal que ya no cabe en el recorrido del fader (+10 dB): se queda en el tope.
+- **Canales fijos:** un músico no puede cambiarlos de grupo. Moverlos a un grupo silenciado sería una forma de saltarse el bloqueo.
+- **Reiniciar la mezcla** conserva los grupos: son orden, no sonido.
+
+## D-015 — Ajustar la mezcla de otro desde el teléfono (2026-12-23)
+- **Decisión:** el técnico da el permiso a una persona desde la PC. Quien lo tiene ve, oye y mueve la mezcla de otro músico, incluidos los canales fijos. Su propia mezcla no cambia.
+- **Permiso:** se guarda en los ajustes del programa y no en el tablero, para que abrir un tablero viejo no lo devuelva. Un músico preparado de antemano no puede tenerlo hasta que entre, porque ese lugar lo toma el primero que use su nombre.
+- **Cada cambio lleva el nombre de su mezcla.** Uno que se quedó esperando por la red no cae en la de otro músico.
+- **Identificadores:** el identificador de un músico es la llave de su mezcla. Los demás teléfonos solo reciben un resumen que no permite entrar como esa persona.
+- **Límite aceptado:** cualquier músico ve los nombres de los demás y puede copiar su mezcla. No puede modificarla.
+
+## D-016 — Semáforo que separa la red del equipo (2026-12-23)
+- **Decisión:** la PC guarda un dato por segundo de cada músico y muestra dos niveles, «Su red» y «Su equipo», con los últimos 5 minutos. Rojo son 3 cortes o más en 10 segundos, o falta de señal. Amarillo es un corte en los últimos 30 segundos o más de 10 ms de variación.
+- **Motivo:** se arreglan distinto. A la red le sirve más colchón u otro canal. A un teléfono que no da abasto, cerrar apps o cambiarlo.
+- **Dato nuevo:** el teléfono manda cuántas veces no entregó el sonido a tiempo a su salida, en bytes del paquete que estaban reservados. El receptor de Windows no puede contarlas y lo dice, en vez de mostrar un 0.
+- **Umbrales provisionales:** se eligieron sin datos de ensayos reales. Hay que revisarlos con los primeros informes.
+- **Informe:** se guarda en `Documentos\MonitoreoSC\Informes` solo cuando el técnico lo pide, y no se envía a nadie.
+
+## D-017 — El colchón se puede cambiar desde la PC (2026-12-23)
+- **Decisión:** la PC le indica al teléfono qué colchón usar, y si el músico lo cambia, la PC se entera. Gana el último cambio.
+- **Motivo:** quien ve los cortes es el técnico, y durante una canción el músico no puede buscar el ajuste.
+
 ## M-001 — Mediciones de la versión 0.9.0 (2026-12-22)
 Mismo equipo que M-000. Todo se midió **dentro de una sola PC**, sin WiFi, consola ni teléfonos.
 
@@ -109,3 +133,12 @@ Mismo equipo que M-000. Todo se midió **dentro de una sola PC**, sin WiFi, cons
 | 32 × 16 | 1.2 % | 17.2 % (máx. 1.09 ms) | 106.6 % (máx. 4.11 ms) | 0 |
 
 El caso 16 × 4 bajó de 16.8 % a 6.0 % respecto a M-000. Parte de la diferencia puede deberse a que M-000 usó la versión corta de la prueba (1.5 s por caso). El peor caso de 32 × 16 no cabe en un solo núcleo. El servidor reparte ese trabajo en hasta 4 hilos, pero solo si la PC tiene 4 núcleos lógicos o más.
+
+## M-002 — Mediciones de la versión 0.10.0 (2026-12-23)
+Mismo equipo que M-000 y las mismas condiciones que M-001: **una sola PC**, sin WiFi, consola ni teléfonos.
+
+- **Pruebas:** 121 comprobaciones de C++ (82 del motor y 39 del servidor) y 60 pruebas de Kotlin, sin fallos.
+- **16 canales × 16 músicos simulados, 8 s:** carga 15.2 %, peor bloque 1.14 ms de 2.5 ms disponibles, 0 cortes. Lo nuevo no pesa en el servidor.
+- **Página web:** se probó en un navegador de escritorio con tamaño de teléfono. Se comparó con el servidor después de reagrupar, y coincidieron los volúmenes, silencios y grupos. También se probó ayudar a otro músico, copiar su mezcla y perder el permiso a mitad de un movimiento.
+- **Cambio de colchón con el sonido andando**, desde la PC hacia el receptor de Windows: pasó de 11.5 a 15.8 ms en 3 s, sin cortes.
+- **Sin comprobar:** todo lo anterior en un teléfono Android y por WiFi, incluido el conteo de tropiezos del equipo.

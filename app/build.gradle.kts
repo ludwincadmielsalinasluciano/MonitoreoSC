@@ -23,8 +23,8 @@ android {
         applicationId = "com.monitoreosc"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.9.0"
+        versionCode = 2
+        versionName = "0.10.0"
 
         ndk {
             // Muchos teléfonos con 2 GB de RAM traen un sistema de 32 bits.

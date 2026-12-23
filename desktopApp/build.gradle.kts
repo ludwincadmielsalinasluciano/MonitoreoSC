@@ -49,7 +49,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "MonitoreoSC"
-            packageVersion = "0.9.0"
+            packageVersion = "0.10.0"
             description = "Monitoreo personal in-ear de baja latencia"
             vendor = "MonitoreoSC"
             appResourcesRootDir.set(embeddedResources)

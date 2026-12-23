@@ -36,7 +36,10 @@ struct WirePacketHeader {
 struct KeepAlivePacket {
     uint32_t magic = kKeepAliveMagic;
     uint8_t version = kPacketVersion;
-    uint8_t reserved[3] = {0, 0, 0};
+    /** 1 si el equipo sabe contar sus tropiezos. Una versión vieja manda 0: "no se sabe". */
+    uint8_t deviceGlitchesKnown = 0;
+    /** Veces que el equipo no entregó el sonido a tiempo a su salida. No dependen de la red. */
+    uint16_t deviceGlitches = 0;
     uint64_t token = 0;
     uint64_t clientTimeUs = 0;
     uint32_t framesPlayed = 0;

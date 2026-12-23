@@ -18,6 +18,8 @@ class FakeEngine(var channels: Int = 8) : ServerEngine {
     val custom = ConcurrentHashMap<Pair<Int, Int>, StripSettings>()
     val cable = ConcurrentHashMap<Int, Int>()
     val linked = ConcurrentHashMap.newKeySet<Int>()
+    /** Para imitar lo que informa un teléfono concreto. */
+    val links = ConcurrentHashMap<Int, MusicianLink>()
 
     override fun start(config: EngineConfig): Int {
         starts += config
@@ -43,7 +45,7 @@ class FakeEngine(var channels: Int = 8) : ServerEngine {
     override fun startRecording(directory: String, names: List<String>) = true
     override fun stopRecording() = Unit
     override fun stats() = ServerStats(running = running, channels = channels, sourceConnected = sourceConnected)
-    override fun link(slot: Int) = MusicianLink(connected = slot in linked)
+    override fun link(slot: Int) = links[slot] ?: MusicianLink(connected = slot in linked)
     override fun address(slot: Int) = ""
     override fun meters() = FloatArray(48) { it / 100f }
 }

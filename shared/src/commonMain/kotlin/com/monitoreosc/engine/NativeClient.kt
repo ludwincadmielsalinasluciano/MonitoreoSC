@@ -4,7 +4,12 @@ package com.monitoreosc.engine
 enum class LatencyProfile(val label: String, val hint: String, val marginFrames: Float, val holdSeconds: Int) {
     Fast("Mínimo retraso", "Para redes muy buenas", 1f, 45),
     Balanced("Equilibrado", "Recomendado", 1.5f, 240),
-    Safe("Sin cortes", "Para WiFi saturado", 4f, 900),
+    Safe("Sin cortes", "Para WiFi saturado", 4f, 900);
+
+    companion object {
+        /** null si está vacío o viene de una versión que tiene otros nombres. */
+        fun of(name: String?): LatencyProfile? = entries.firstOrNull { it.name == name }
+    }
 }
 
 data class ClientStats(

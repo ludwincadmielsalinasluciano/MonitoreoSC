@@ -80,6 +80,83 @@ class MixTest {
         assertEquals(0.4f, e.level); assertEquals(true, e.mute); assertNull(e.pan)
     }
 
+    /** Lo que de verdad suena por canal: ganancia y silencio. */
+    private fun heard(mix: MixSettings, shared: GroupLayout) =
+        compileSends(List(MAX_CHANNELS) { ChannelSettings(group = shared.groups[it]) }, mix, 32).let { s ->
+            s.gains.toList() to s.flags.map { it and CompiledSends.MUTE }
+        }
+
+    private fun sameSound(before: Pair<List<Float>, List<Int>>, after: Pair<List<Float>, List<Int>>) {
+        assertEquals(before.second, after.second, "silencios")
+        before.first.zip(after.first).forEachIndexed { i, (a, b) -> assertTrue(abs(a - b) <= 0.002f * maxOf(1f, a), "canal $i: $a → $b") }
+    }
+
+    @Test
+    fun elFaderYSuInversaCoinciden() {
+        for (i in 0..100) near(i / 100f, Fader.fromGain(Fader.toGain(i / 100f)))
+        assertEquals(1f, Fader.fromGain(50f), "lo que no cabe se queda en el tope")
+        assertEquals(0f, Fader.fromGain(0f))
+    }
+
+    @Test
+    fun reagruparNoCambiaLoQueSeOye() {
+        val shared = GroupLayout(List(MAX_CHANNELS) { if (it < 4) 1 else 0 }, List(MAX_GROUPS) { "" })
+        val start = MixSettings().apply(MixEdit(MixEdit.GROUP, 0, level = 0.6f)).apply(MixEdit(MixEdit.GROUP, 1, level = 0.7f))
+            .apply(MixEdit.level(5, 0.4f))
+        assertNull(start.layout)
+        val moved = start.apply(MixEdit.assign(0, 2), shared = shared).apply(MixEdit.assign(1, 0), shared = shared).apply(MixEdit.assign(5, 1), shared = shared)
+        assertEquals(listOf(2, 0, 1, 1, 0, 1), moved.layout!!.groups.take(6))
+        sameSound(heard(start, shared), heard(moved, shared))
+        // Volver a los grupos del técnico tampoco se oye.
+        val back = moved.apply(MixEdit(MixEdit.TECH_GROUPS), shared = shared)
+        assertNull(back.layout)
+        sameSound(heard(start, shared), heard(back, shared))
+    }
+
+    @Test
+    fun salirDeUnGrupoSilenciadoNoHaceSonarElCanal() {
+        val shared = GroupLayout(List(MAX_CHANNELS) { if (it < 4) 1 else 0 })
+        val start = MixSettings().apply(MixEdit(MixEdit.GROUP, 0, mute = true))
+        assertTrue(start.apply(MixEdit.assign(0, 0), shared = shared).sends[0].mute)
+        assertTrue(start.apply(MixEdit(MixEdit.TECH_GROUPS), shared = shared).sends.take(4).all { it.mute })
+    }
+
+    @Test
+    fun copiarSoloLosGruposDejaIgualElSonidoYLosCanalesFijos() {
+        val shared = GroupLayout(List(MAX_CHANNELS) { if (it < 4) 1 else 0 })
+        val mine = MixSettings().apply(MixEdit(MixEdit.GROUP, 0, level = 0.5f)).apply(MixEdit.level(2, 0.7f)).apply(MixEdit.level(9, 0.3f))
+        val theirs = GroupLayout(List(MAX_CHANNELS) { it % 3 }, List(MAX_GROUPS) { "G$it" })
+        val copied = mine.withGroupsOf(theirs, setOf(2), shared)
+        assertEquals(listOf(0, 1, 1, 0), copied.layout!!.groups.take(4), "el canal 3 está fijo y sigue en su grupo")
+        assertEquals("G1", copied.layout!!.names[1])
+        sameSound(heard(mine, shared), heard(copied, shared))
+    }
+
+    @Test
+    fun unaMezclaCompletaRespetaLosCanalesFijos() {
+        val shared = GroupLayout(List(MAX_CHANNELS) { if (it < 4) 1 else 0 })
+        val mine = MixSettings().apply(MixEdit.level(2, 0.7f))
+        val other = MixSettings().apply(MixEdit.level(2, 0.1f)).apply(MixEdit.level(3, 0.2f)).apply(MixEdit(MixEdit.GROUP, 0, level = 0.5f))
+        val result = mine.replacedBy(other, setOf(2), shared)
+        assertEquals(0.2f, result.sends[3].level)
+        near(heard(mine, shared).first[2], heard(result, shared).first[2])
+        assertEquals(other, mine.replacedBy(other, emptySet(), shared))
+    }
+
+    @Test
+    fun losGruposPropiosSobrevivenAlReinicioYALosDatosRaros() {
+        val mix = MixSettings().apply(MixEdit.groupName(3, "  Metales y muchas letras de más ")).apply(MixEdit.assign(1, 3)).apply(MixEdit(MixEdit.RESET))
+        assertEquals(3, mix.layout!!.groups[1])
+        assertEquals("Metales y muchas let", mix.layout!!.names[2])
+        val start = MixSettings()
+        assertEquals(start, start.apply(MixEdit.assign(4, 2), setOf(4)), "un canal fijo no cambia de grupo")
+        assertEquals(start, start.apply(MixEdit(MixEdit.ASSIGN, 4)).apply(MixEdit.assign(99, 1)).apply(MixEdit.groupName(9, "x")).apply(MixEdit.groupName(0, "x")))
+        assertEquals(8, start.apply(MixEdit.assign(4, 999)).layout!!.groups[4])
+        val short = MixSettings(layout = GroupLayout(listOf(1, 55, -3), listOf("a"))).normalized()
+        assertEquals(listOf(1, 8, 0, 0), short.layout!!.groups.take(4))
+        assertEquals(MAX_CHANNELS to MAX_GROUPS, short.layout!!.groups.size to short.layout!!.names.size)
+    }
+
     @Test
     fun losPresetsYaEstanDentroDeLosLimites() {
         STRIP_PRESETS.forEach { assertEquals(it.settings, it.settings.sanitized(), it.name) }

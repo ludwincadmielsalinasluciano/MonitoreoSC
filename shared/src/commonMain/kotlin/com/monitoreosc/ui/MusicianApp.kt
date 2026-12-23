@@ -24,7 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,7 +45,9 @@ import com.monitoreosc.engine.LocalStore
 import com.monitoreosc.engine.NativeClient
 import com.monitoreosc.engine.NativeEngine
 import com.monitoreosc.model.BankRequest
+import com.monitoreosc.model.CopyRequest
 import com.monitoreosc.model.MixEdit
+import com.monitoreosc.model.PersonView
 import com.monitoreosc.musician.LinkStatus
 import com.monitoreosc.musician.MusicianSession
 import com.monitoreosc.musician.MusicianUi
@@ -211,11 +213,16 @@ private fun Checklist() {
     }
 }
 
-private enum class MusicianTab(val label: String) { Mix("Mezcla"), Sound("Mi sonido"), Banks("Guardadas"), Link("Conexión") }
+private enum class MusicianTab(val label: String) { Mix("Mezcla"), Sound("Mi sonido"), Banks("Guardadas"), Band("Banda"), Link("Conexión") }
 
 @Composable
 private fun MusicianMixer(session: MusicianSession, ui: MusicianUi) {
     var tab by remember { mutableStateOf(MusicianTab.Mix) }
+    val helping = ui.state.person.isNotEmpty()
+    // Se cambia de pestaña cuando la mezcla ajena ya llegó, para no mover la propia por error.
+    LaunchedEffect(ui.state.person) { if (helping) tab = MusicianTab.Mix }
+    if (tab == MusicianTab.Band && !ui.state.helper) tab = MusicianTab.Mix
+    val tabs = MusicianTab.entries.filter { it != MusicianTab.Band || ui.state.helper }
     var stats by remember { mutableStateOf(ClientStats()) }
     LaunchedEffect(ui.audio) { while (ui.audio) { stats = NativeClient.stats(); delay(500) } }
     val meters = rememberMeters(33, ui.audio) {
@@ -225,25 +232,101 @@ private fun MusicianMixer(session: MusicianSession, ui: MusicianUi) {
 
     Column(Modifier.fillMaxSize()) {
         StatusBar(ui, stats)
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
-            when (tab) {
-                MusicianTab.Mix -> MixerList(ui.state.channels, ui.state.groupNames, ui.mix, { meters.value }, false, session::edit, Modifier.fillMaxSize())
-                MusicianTab.Sound -> Scrolled {
-                    Panel(Modifier.fillMaxWidth(), "Sonido de toda mi mezcla") { MasterEditor(ui.mix.master) { session.edit(MixEdit.master(it)) } }
+        if (helping) HelpingBar(session, ui)
+        // Con `key`, un canal o un texto abiertos de una mezcla no se quedan en pantalla al pasar a otra.
+        key(ui.state.person) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
+                when (tab) {
+                    MusicianTab.Mix -> MixerList(ui.state.channels, ui.state.groupNames, ui.mix, { meters.value }, helping, session::edit, Modifier.fillMaxSize())
+                    MusicianTab.Sound -> Scrolled {
+                        Panel(Modifier.fillMaxWidth(), if (helping) "Sonido de toda su mezcla" else "Sonido de toda mi mezcla") { MasterEditor(ui.mix.master) { session.edit(MixEdit.master(it)) } }
+                    }
+                    MusicianTab.Banks -> Scrolled { Banks(session, ui) }
+                    MusicianTab.Band -> Scrolled { Band(session, ui) }
+                    MusicianTab.Link -> Scrolled { LinkPanel(session, ui, stats) }
                 }
-                MusicianTab.Banks -> Scrolled { Banks(session, ui) }
-                MusicianTab.Link -> Scrolled { LinkPanel(session, ui, stats) }
             }
         }
         MasterFader(ui.mix, { meters.value[32] }, Modifier.background(Msc.panel).padding(horizontal = 12.dp, vertical = 8.dp), session::edit)
         Row(Modifier.fillMaxWidth().background(Msc.panel)) {
-            MusicianTab.entries.forEach { t ->
+            tabs.forEach { t ->
                 Box(
                     Modifier.weight(1f).heightIn(min = 52.dp).selectable(tab == t, role = Role.Tab) { tab = t },
                     contentAlignment = Alignment.Center,
-                ) { Text(t.label, fontSize = 14.sp, maxLines = 1, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal, color = if (tab == t) Msc.touch else Msc.muted) }
+                ) {
+                    Text(
+                        if (t == MusicianTab.Sound && helping) "Su sonido" else t.label, fontSize = if (tabs.size > 4) 12.sp else 14.sp, maxLines = 1,
+                        fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal, color = if (tab == t) Msc.touch else Msc.muted,
+                    )
+                }
             }
         }
+    }
+}
+
+/** Oye por la red o por una salida de la interfaz, no solo controla. */
+private val MusicianUi.hears get() = audio || state.cablePair > 0
+
+/** Siempre a la vista mientras se mueve una mezcla que no es la propia. */
+@Composable
+private fun HelpingBar(session: MusicianSession, ui: MusicianUi) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp)
+            .background(Msc.touch.copy(alpha = 0.24f), RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Mezcla de ${ui.state.personName}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Msc.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Hint(if (ui.hears) "Escuchas lo mismo que ${ui.state.personName}" else "Lo que muevas lo oye ${ui.state.personName}", color = Msc.text)
+        }
+        MainButton("Volver a la mía", { session.assist("") })
+    }
+}
+
+/** Solo la ve quien tiene permiso del técnico. */
+@Composable
+private fun Band(session: MusicianSession, ui: MusicianUi) {
+    Panel(Modifier.fillMaxWidth(), "Ajustar la mezcla de otro músico") {
+        Hint(if (ui.hears) "Vas a oír y mover su mezcla desde aquí. La tuya te espera como la dejaste." else "Vas a mover su mezcla desde aquí. La tuya te espera como la dejaste.")
+        if (ui.message.isNotEmpty()) Hint(ui.message, color = Msc.mute)
+        if (ui.state.people.isEmpty()) Hint("Aquí aparecerá cada músico cuando entre.")
+        ui.state.people.forEach { p ->
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Dot(if (p.online) Msc.signal else Msc.line)
+                Column(Modifier.weight(1f)) {
+                    Text(p.name, fontSize = 16.sp, color = Msc.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!p.online) Hint("Desconectado")
+                }
+                if (p.id == ui.state.person) Hint("En pantalla") else QuietButton("Ajustar", { session.assist(p.id) })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CopyPanel(session: MusicianSession, ui: MusicianUi) {
+    val helping = ui.state.person.isNotEmpty()
+    val sources = (if (helping) listOf(PersonView("", "Mi mezcla")) else emptyList()) + ui.state.people.filter { it.id != ui.state.person }
+    if (sources.isEmpty()) return
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var sure by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf("") }
+    val from = sources.firstOrNull { it.id == chosen }
+    Panel(Modifier.fillMaxWidth(), "Copiar de un compañero") {
+        Picker("De quién", sources, from, { it.name }, Modifier.fillMaxWidth()) { chosen = it.id; sure = false; done = "" }
+        Hint("Solo sus grupos: ordena los canales igual y no cambia ningún volumen. Toda su mezcla: reemplaza la que está en pantalla.")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (sure && from != null) {
+                MainButton("Sí, reemplazar", { session.copyFrom(from.id, CopyRequest.MIX) { done = "Mezcla copiada de ${from.name}." }; sure = false }, danger = true)
+                QuietButton("Cancelar", { sure = false })
+            } else {
+                QuietButton("Solo sus grupos", { from?.let { f -> session.copyFrom(f.id, CopyRequest.GROUPS) { done = "Grupos copiados de ${f.name}." } } }, enabled = from != null)
+                QuietButton("Toda su mezcla", { sure = true; done = "" }, enabled = from != null)
+            }
+        }
+        if (ui.message.isNotEmpty()) Hint(ui.message, color = Msc.mute)
+        else if (done.isNotEmpty()) Hint(done, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, Msc.signal)
     }
 }
 
@@ -264,6 +347,8 @@ private fun StatusBar(ui: MusicianUi, stats: ClientStats) {
         !ui.state.running -> Msc.solo to "El servidor está detenido"
         !ui.state.sourceConnected -> Msc.solo to "El servidor perdió la interfaz de audio"
         ui.status == LinkStatus.Reconnecting -> Msc.solo to "Suena, pero sin control de la mezcla"
+        // Va aquí y no en un aviso aparte: los faders no deben moverse de lugar.
+        ui.state.helpedBy.isNotEmpty() -> Msc.touch to "${ui.state.helpedBy} ajusta tu mezcla"
         !ui.audio -> Msc.signal to if (ui.state.cablePair > 0) "Salidas ${ui.state.cablePair * 2 - 1} y ${ui.state.cablePair * 2}" else "Solo control"
         stats.playing -> Msc.signal to (stats.estimatedLatencyMs?.let { String.format(Locale.US, "Sonando · %.0f ms", it) } ?: "Sonando")
         else -> Msc.solo to stats.summary()
@@ -290,7 +375,7 @@ private fun Banks(session: MusicianSession, ui: MusicianUi) {
         }
         if (ui.message.isNotEmpty()) Hint(ui.message, color = Msc.mute)
     }
-    Panel(Modifier.fillMaxWidth(), "Mis mezclas") {
+    Panel(Modifier.fillMaxWidth(), if (ui.state.person.isEmpty()) "Mis mezclas" else "Mezclas de ${ui.state.personName}") {
         if (ui.state.banks.isEmpty()) Hint("Aquí aparecerán las mezclas que guardes. Se quedan en la PC del técnico.")
         ui.state.banks.forEach { bank ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -305,14 +390,15 @@ private fun Banks(session: MusicianSession, ui: MusicianUi) {
             }
         }
     }
+    CopyPanel(session, ui)
     Panel(Modifier.fillMaxWidth(), "Empezar de cero") {
-        Hint("Pone todos los canales en su volumen inicial y quita tus efectos. Guarda antes si quieres conservar esta mezcla.")
+        Hint("Pone todos los canales en su volumen inicial y quita los efectos. Los grupos se quedan. Guarda antes si quieres conservar esta mezcla.")
         var sure by remember { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (sure) {
                 MainButton("Sí, reiniciar", { session.edit(MixEdit(MixEdit.RESET)); sure = false }, danger = true)
                 QuietButton("Cancelar", { sure = false })
-            } else QuietButton("Reiniciar mi mezcla", { sure = true })
+            } else QuietButton(if (ui.state.person.isEmpty()) "Reiniciar mi mezcla" else "Reiniciar su mezcla", { sure = true })
         }
     }
 }
@@ -330,17 +416,18 @@ private fun LinkPanel(session: MusicianSession, ui: MusicianUi, s: ClientStats) 
                 Reading("Viaje de ida y vuelta", if (s.rttMs < 0) "—" else ms1(s.rttMs))
                 Reading("Cortes", s.dropouts.toString(), color = if (s.dropouts > 3) Msc.mute else Msc.text)
                 Reading("Paquetes rescatados", s.framesRecovered.toString())
+                if (s.xRuns >= 0) Reading("Tropiezos de este equipo", s.xRuns.toString())
             }
             if (s.outputLatencyMs > 35) {
                 Hint("Este equipo tarda ${ms1(s.outputLatencyMs)} solo en sacar el sonido. Para tocar o cantar conviene otro teléfono, o usar los audífonos por cable a la interfaz.", color = Msc.solo)
             }
         }
-        var profile by remember { mutableStateOf(session.profile) }
+        val profile by session.profile.collectAsState()
         Panel(Modifier.fillMaxWidth(), "Cuánto arriesgar") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LatencyProfile.entries.forEach { p -> Choice(p.label, profile == p) { profile = p; session.changeProfile(p) } }
+                LatencyProfile.entries.forEach { p -> Choice(p.label, profile == p) { session.changeProfile(p) } }
             }
-            Hint(profile.hint)
+            Hint(profile.hint + ". El técnico también lo puede cambiar desde la PC.")
         }
     }
     Panel(Modifier.fillMaxWidth(), "Sesión") {

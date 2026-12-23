@@ -263,7 +263,7 @@ public:
             m.sharingMode = mDevice.playback.shareMode == ma_share_mode_exclusive ? kShareExclusive : kShareShared;
         }
         m.performanceMode = kPerfLowLatency;
-        m.xRunCount = 0;
+        m.xRunCount = -1; // miniaudio no los cuenta: mejor "no se sabe" que un 0 inventado
         if (m.sampleRate > 0 && m.bufferSizeFrames > 0) {
             m.latencyMillis = (static_cast<double>(m.bufferSizeFrames) * 1000.0) / static_cast<double>(m.sampleRate);
         }

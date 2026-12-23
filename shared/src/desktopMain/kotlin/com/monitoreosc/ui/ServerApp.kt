@@ -9,11 +9,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,10 +39,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.monitoreosc.server.HubState
+import com.monitoreosc.server.LinkHealth
+import com.monitoreosc.server.LinkLevel
 import com.monitoreosc.server.RunState
 import com.monitoreosc.server.ServerStats
-import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 enum class ServerSection(val label: String) {
     Stage("Escenario"), Channels("Canales"), Band("Músicos"), Effects("Efectos"), Boards("Tableros"),
@@ -66,15 +71,18 @@ fun ServerApp(server: ServerRuntime, start: ServerSection = ServerSection.Stage)
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text("MonitoreoSC", Modifier.padding(start = 12.dp, top = 6.dp, bottom = 14.dp), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Msc.text)
-                ServerSection.entries.forEach { s ->
-                    Box(
-                        Modifier.fillMaxWidth().heightIn(min = 42.dp)
-                            .background(if (section == s) Msc.raised else Msc.panel, RoundedCornerShape(8.dp))
-                            .selectable(section == s, role = Role.Tab) { section = s }.padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) { Text(s.label, fontSize = 15.sp, color = if (section == s) Msc.text else Msc.muted, fontWeight = if (section == s) FontWeight.SemiBold else FontWeight.Normal) }
+                // Si la ventana es baja se desplaza el menú: Detener y los avisos siempre caben.
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ServerSection.entries.forEach { s ->
+                        Box(
+                            Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                                .background(if (section == s) Msc.raised else Msc.panel, RoundedCornerShape(8.dp))
+                                .selectable(section == s, role = Role.Tab) { section = s }.padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) { Text(s.label, fontSize = 15.sp, color = if (section == s) Msc.text else Msc.muted, fontWeight = if (section == s) FontWeight.SemiBold else FontWeight.Normal) }
+                    }
                 }
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.height(8.dp))
                 RunCard(server, state, stats)
             }
             Box(Modifier.weight(1f).fillMaxHeight().padding(18.dp)) {
@@ -91,6 +99,17 @@ fun ServerApp(server: ServerRuntime, start: ServerSection = ServerSection.Stage)
                 }
             }
         }
+    }
+}
+
+/** Músicos a los que ahora mismo no les llega bien el sonido, primero los que están peor. */
+@Composable
+private fun rememberTrouble(server: ServerRuntime): State<List<Pair<String, LinkHealth>>> = produceState(emptyList(), server) {
+    while (true) {
+        value = server.hub.state.value.show.musicians.mapNotNull { m ->
+            server.hub.health(m.id)?.takeIf { it.live && it.worst != LinkLevel.Good }?.let { m.name to it }
+        }.sortedByDescending { it.second.worst }
+        delay(1000)
     }
 }
 
@@ -115,6 +134,14 @@ private fun RunCard(server: ServerRuntime, state: HubState, stats: ServerStats) 
         ) { Dot(color); Text(text, fontSize = 14.sp, color = Msc.text) }
         if (state.running) {
             Hint(String.format(Locale.US, "%d músicos · %.0f %% de carga", stats.activeMusicians, stats.loadPercent))
+            val trouble by rememberTrouble(server)
+            trouble.take(2).forEach { (name, health) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Dot(health.worst.color, Modifier.padding(top = 4.dp))
+                    Hint("$name. ${trouble(health)}", color = Msc.text)
+                }
+            }
+            if (trouble.size > 2) Hint("y ${trouble.size - 2} más, en Músicos")
         }
         if (state.message.isNotEmpty()) Text(state.message, fontSize = 13.sp, lineHeight = 17.sp, color = Msc.mute, maxLines = 8, overflow = TextOverflow.Ellipsis)
         StartStop(server, state, stats, Modifier.fillMaxWidth())

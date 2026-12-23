@@ -195,6 +195,7 @@ JNI_FN(jdoubleArray, nativeReadLink)(JNIEnv *env, jclass, jint slot) {
             l.jitterMs,
             l.outputLatencyMs,
             l.rttMs,
+            static_cast<double>(l.deviceGlitches),
     });
 }
 

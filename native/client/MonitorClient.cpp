@@ -124,6 +124,10 @@ void MonitorClient::sendKeepAlive() {
         std::lock_guard<std::mutex> guard(mAudioLock);
         if (mBackend && mBackend->isOpen()) mLastMetrics = mBackend->metrics();
         k.outputLatencyMsX10 = toX10(mLastMetrics.latencyMillis);
+        if (mLastMetrics.xRunCount >= 0) {
+            k.deviceGlitchesKnown = 1;
+            k.deviceGlitches = static_cast<uint16_t>(std::min(mLastMetrics.xRunCount, 65535));
+        }
     }
     mSocket.sendTo(mServer, &k, sizeof(k));
 }

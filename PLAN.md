@@ -2,7 +2,7 @@
 
 Fecha del plan: 2026-12-22. Los apartados 1 a 9 son la propuesta original.
 
-## Avance (2026-12-22, versión 0.9.0)
+## Avance (2026-12-23, versión 0.10.0)
 
 Las fases 1 a 4 están construidas, y también parte de la 5. **Ninguna está "lista" según el criterio de este plan**, porque todas exigen ensayos con equipo real. Se construyó antes de aprobar la Fase 0 a petición del dueño del proyecto, así que el riesgo del apartado 2 sigue abierto.
 
@@ -17,7 +17,9 @@ Las fases 1 a 4 están construidas, y también parte de la 5. **Ninguna está "l
 
 Sobre la nube: si la carpeta Documentos está en OneDrive, los tableros ya se copian ahí.
 
-Las mediciones están en [docs/DECISIONS.md](docs/DECISIONS.md) (M-001).
+La versión 0.10.0 añade ideas del video «Una plática seria sobre STAGEWAVE», de NEFO TUT: grupos propios por músico, ajustar la mezcla de otro desde el teléfono, historial de conexión y cambio del colchón desde la PC. No se incluyó la mezcla inicial hecha con IA, que en el video solo es una idea a futuro. Tampoco el envío de datos de uso a terceros: el informe de conexión se queda en la PC.
+
+Las mediciones están en [docs/DECISIONS.md](docs/DECISIONS.md) (M-001 y M-002).
 
 ## 1. Qué es
 

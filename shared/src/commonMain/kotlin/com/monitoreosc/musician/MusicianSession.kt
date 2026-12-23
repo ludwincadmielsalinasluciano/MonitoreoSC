@@ -5,11 +5,15 @@ import com.monitoreosc.engine.LatencyProfile
 import com.monitoreosc.engine.LocalStore
 import com.monitoreosc.engine.NativeClient
 import com.monitoreosc.engine.PlatformSession
+import com.monitoreosc.model.AssistRequest
 import com.monitoreosc.model.BankRequest
-import com.monitoreosc.model.ChannelView
 import com.monitoreosc.model.CONTROL_PORT
+import com.monitoreosc.model.CopyRequest
 import com.monitoreosc.model.EditRequest
+import com.monitoreosc.model.GroupLayout
 import com.monitoreosc.model.HelloRequest
+import com.monitoreosc.model.MAX_CHANNELS
+import com.monitoreosc.model.MAX_EDITS
 import com.monitoreosc.model.MetersResponse
 import com.monitoreosc.model.MixEdit
 import com.monitoreosc.model.MixSettings
@@ -73,17 +77,24 @@ class MusicianSession(
     private val receiver: AudioReceiver = NativeAudioReceiver,
     private val clientId: String = storedClientId(),
 ) {
+    /** Cada cambio recuerda de quién es la mezcla: uno que sale tarde no cae en la de otro músico. */
+    private class Queued(val person: String, val edit: MixEdit)
+
     private val _ui = MutableStateFlow(MusicianUi())
     val ui: StateFlow<MusicianUi> = _ui.asStateFlow()
 
-    @Volatile var profile: LatencyProfile = LatencyProfile.entries.firstOrNull { it.name == LocalStore.get("profile") } ?: LatencyProfile.Balanced
-        private set
+    private val _profile = MutableStateFlow(LatencyProfile.of(LocalStore.get("profile")) ?: LatencyProfile.Balanced)
+
+    /** El técnico también lo puede cambiar desde la PC. */
+    val profile: StateFlow<LatencyProfile> = _profile.asStateFlow()
 
     private var job: Job? = null
     @Volatile private var client: ControlClient? = null
     private val pendingLock = Any()
-    private val pending = LinkedHashMap<String, MixEdit>()
-    private var inFlight: List<MixEdit> = emptyList()
+    private val pending = LinkedHashMap<String, Queued>()
+    private var inFlight: List<Queued> = emptyList()
+    /** El músico eligió otro colchón y el servidor todavía no lo sabe. */
+    private var latencyPending = false
     private val wake = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var rev = 0L
     private var ackRev = 0L
@@ -98,6 +109,7 @@ class MusicianSession(
         synchronized(pendingLock) {
             pending.clear()
             inFlight = emptyList()
+            latencyPending = false // va en el saludo
         }
         rev = 0
         _ui.value = MusicianUi(LinkStatus.Connecting, "Conectando con ${server.host}…", server, audio = audio)
@@ -117,24 +129,46 @@ class MusicianSession(
     }
 
     fun changeProfile(value: LatencyProfile) {
-        profile = value
+        synchronized(pendingLock) {
+            useProfile(value)
+            latencyPending = true
+        }
+        wake.trySend(Unit)
+    }
+
+    private fun useProfile(value: LatencyProfile) {
+        _profile.value = value
         LocalStore.put("profile", value.name)
         NativeClient.setProfile(value)
     }
 
     fun edit(edit: MixEdit) {
-        val locked = lockedChannels(_ui.value.state.channels)
         synchronized(pendingLock) {
-            queue(edit)
-            _ui.update { it.copy(mix = it.mix.apply(edit, locked)) }
+            val state = _ui.value.state
+            queue(Queued(state.person, edit))
+            _ui.update { it.copy(mix = it.mix.apply(edit, lockedChannels(state), sharedGroups(state))) }
         }
         wake.trySend(Unit)
     }
 
     fun bank(action: String, name: String) {
+        val person = _ui.value.state.person // el de la pantalla al tocar, no el que haya cuando salga la petición
+        request { it.bank(BankRequest(action, name, person)) }
+    }
+
+    /** Pasa a ver, oír y mover la mezcla de otro músico; vacío = volver a la propia. */
+    fun assist(person: String) = request { it.assist(AssistRequest(person)) }
+
+    /** Trae a la mezcla que está en pantalla la de `from`, o solo su orden de grupos. */
+    fun copyFrom(from: String, what: String, onDone: () -> Unit = {}) {
+        val person = _ui.value.state.person
+        request(onDone) { it.copy(CopyRequest(from, what, person)) }
+    }
+
+    private fun request(onDone: () -> Unit = {}, call: (ControlClient) -> Unit) {
         val c = client ?: return
         scope.launch(Dispatchers.IO) {
-            runCatching { c.bank(BankRequest(action, name)) }
+            runCatching { call(c) }.onSuccess { onDone() }
                 .onFailure { e -> _ui.update { it.copy(message = e.message ?: "No se pudo completar") } }
         }
     }
@@ -144,7 +178,7 @@ class MusicianSession(
         while (currentCoroutineContext().isActive) {
             val c = ControlClient(server.host, server.port)
             try {
-                val hello = c.hello(HelloRequest(clientId, name, server.pin, audio))
+                val hello = c.hello(HelloRequest(clientId, name, server.pin, audio, latency = if (audio) profile.value.name else ""))
                 if (!currentCoroutineContext().isActive) {
                     c.leave()
                     return
@@ -154,9 +188,12 @@ class MusicianSession(
                     rev = 0
                     ackRev = 0
                 }
+                // Si se entró otra vez por un corte, quien estaba ayudando sigue con la misma mezcla.
+                val helped = _ui.value.state.person
+                if (helped.isNotEmpty()) runCatching { c.assist(AssistRequest(helped)) }
                 if (audio) {
                     PlatformSession.onConnect(hello.serverName)
-                    val code = receiver.start(resolveIp(server.host), hello.udpPort, hello.token.toULong(16).toLong(), profile)
+                    val code = receiver.start(resolveIp(server.host), hello.udpPort, hello.token.toULong(16).toLong(), profile.value)
                     if (code != 0) {
                         c.leave()
                         reject("No se pudo abrir la salida de audio (código $code).")
@@ -222,14 +259,17 @@ class MusicianSession(
                 continue
             }
             if (!currentCoroutineContext().isActive) return
-            val locked = lockedChannels(state.channels)
+            val locked = lockedChannels(state)
+            val shared = sharedGroups(state)
             synchronized(pendingLock) {
                 // Se armó antes de un cambio propio ya confirmado: el servidor manda otro enseguida.
                 if (state.rev >= ackRev) {
                     rev = maxOf(rev, state.rev)
                     // Los cambios que el servidor aún no confirma se vuelven a poner encima.
-                    val mix = (inFlight + pending.values).fold(state.mix.normalized()) { m, e -> m.apply(e, locked) }
+                    val mix = (inFlight + pending.values).filter { it.person == state.person }
+                        .fold(state.mix.normalized()) { m, q -> m.apply(q.edit, locked, shared) }
                     _ui.update { it.copy(status = LinkStatus.Connected, message = "", state = state, mix = mix) }
+                    LatencyProfile.of(state.latency)?.takeIf { !latencyPending && it != profile.value }?.let(::useProfile)
                 }
             }
         }
@@ -238,25 +278,37 @@ class MusicianSession(
     private suspend fun sendEdits(c: ControlClient) {
         wake.trySend(Unit) // por si quedaron cambios de antes de la reconexión
         for (signal in wake) {
-            val (batch, seen) = synchronized(pendingLock) {
-                inFlight = pending.values.toList()
-                pending.clear()
-                inFlight to rev
+            val (batch, seen, latency) = synchronized(pendingLock) {
+                // Una petición lleva cambios de una sola mezcla.
+                val person = pending.values.firstOrNull()?.person
+                val taken = pending.entries.takeWhile { it.value.person == person }.take(MAX_EDITS).map { it.key to it.value }
+                taken.forEach { pending.remove(it.first) }
+                inFlight = taken.map { it.second }
+                Triple(inFlight, rev, if (latencyPending) profile.value else null)
             }
-            if (batch.isEmpty()) continue
+            if (batch.isEmpty() && latency == null) continue
             try {
-                val reply = withContext(Dispatchers.IO) { c.edit(EditRequest(seen, batch)) }
+                val request = EditRequest(seen, batch.map { it.edit }, batch.firstOrNull()?.person.orEmpty(), latency?.name.orEmpty())
+                val reply = withContext(Dispatchers.IO) { c.edit(request) }
                 synchronized(pendingLock) {
                     inFlight = emptyList()
                     ackRev = maxOf(ackRev, reply.applied)
                     rev = maxOf(rev, reply.rev)
+                    if (latency == profile.value) latencyPending = false
+                    if (pending.isNotEmpty() || latencyPending) wake.trySend(Unit)
                 }
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                // Rechazado de verdad (le quitaron el permiso, el músico ya no existe): insistir no sirve.
+                val refused = e is ControlException && (e.status == 400 || e.status == 403 || e.status == 404)
                 synchronized(pendingLock) {
                     val newer = pending.values.toList()
                     pending.clear()
-                    (batch + newer).forEach { queue(it) }
+                    ((if (refused) emptyList() else batch) + newer).forEach { queue(it) }
                     inFlight = emptyList()
+                    if (refused) {
+                        rev = 0 // pide el estado completo para deshacer en pantalla lo que no se aceptó
+                        _ui.update { it.copy(message = e.message.orEmpty()) }
+                    }
                 }
                 delay(300) // follow() ve la misma falla y decide si hay que volver a entrar
                 wake.trySend(Unit)
@@ -275,20 +327,27 @@ class MusicianSession(
     }
 
     /** Con el candado tomado. El orden entre un reinicio y los demás cambios se respeta. */
-    private fun queue(edit: MixEdit) {
-        if (edit.op == MixEdit.RESET || edit.op == MixEdit.CLEAR_SOLO) {
-            pending["${edit.op}:${barrier++}"] = edit
-        } else {
-            val key = "${edit.key}:$barrier"
-            val old = pending.remove(key)
-            pending[key] = old?.mergedWith(edit) ?: edit
-        }
+    private fun queue(new: Queued) {
+        // Al pasar a otra mezcla también empieza un tramo nuevo: cada petición lleva una sola.
+        if (new.edit.isBarrier || pending.values.lastOrNull()?.person.let { it != null && it != new.person }) barrier++
+        val key = "${new.edit.key}:$barrier"
+        val old = pending.remove(key)
+        pending[key] = if (old == null) new else Queued(new.person, old.edit.mergedWith(new.edit))
+        if (new.edit.isBarrier) barrier++
     }
 
     companion object {
         private const val LOST = "Se perdió el control de la mezcla. Reintentando…"
 
-        fun lockedChannels(channels: List<ChannelView>): Set<Int> = channels.filter { it.locked }.map { it.index }.toSet()
+        /** Quien ajusta la mezcla de otro lo hace como técnico: nada está fijo para él. */
+        fun lockedChannels(state: MusicianState): Set<Int> =
+            if (state.person.isNotEmpty()) emptySet() else state.channels.filter { it.locked }.map { it.index }.toSet()
+
+        /** Los grupos del técnico, tal como llegan en la lista de canales. */
+        fun sharedGroups(state: MusicianState): GroupLayout {
+            val groupOf = state.channels.associate { it.index to it.group }
+            return GroupLayout(List(MAX_CHANNELS) { groupOf[it] ?: 0 }, state.groupNames).normalized()
+        }
 
         private fun resolveIp(host: String): String = java.net.InetAddress.getByName(host).hostAddress ?: host
 

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.monitoreosc.model.ChannelSettings
+import com.monitoreosc.model.ChannelView
 import com.monitoreosc.model.MAX_GROUPS
 import com.monitoreosc.server.HubState
 
@@ -50,11 +51,13 @@ fun ChannelsScreen(state: HubState) {
     val server = LocalServer.current
     val meters = rememberMeters(48) { server.engine.meters() }
     var selected by remember { mutableIntStateOf(0) }
+    var grouping by remember { mutableStateOf(false) }
     val visible = state.visibleChannels()
     if (selected !in visible) selected = visible.lastOrNull { it <= selected } ?: 0
 
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         LazyColumn(Modifier.width(330.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { QuietButton("Agrupar varios canales a la vez", { grouping = true }, Modifier.fillMaxWidth()) }
             items(visible, key = { it }) { i ->
                 val c = state.show.channels[i]
                 val pair = c.stereo && i + 1 < state.channelCount
@@ -79,6 +82,11 @@ fun ChannelsScreen(state: HubState) {
             }
         }
         key(selected, state.boardName) { ChannelEditor(state, selected, Modifier.weight(1f)) }
+    }
+    if (grouping) SheetDialog("Grupos de la banda", { grouping = false }) {
+        Hint("Son los grupos con los que empieza cada músico. Quien arme los suyos ya no sigue estos.")
+        val views = visible.map { i -> state.show.channels[i].let { ChannelView(i, state.channelName(i), it.icon, it.stereo, it.group, it.locked) } }
+        GroupEditor(views, state.show.groupNames, true, { ch, g -> server.hub.updateChannel(ch) { it.copy(group = g) } }, { g, name -> server.hub.setGroupName(g - 1, name) })
     }
 }
 

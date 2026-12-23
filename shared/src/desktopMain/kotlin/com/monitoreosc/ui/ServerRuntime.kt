@@ -19,8 +19,9 @@ class ServerRuntime(
     val engine: ServerEngine = NativeServer,
     val store: ShowStore = ShowStore(),
     discoveryPort: Int = DISCOVERY_PORT,
+    nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : AutoCloseable {
-    val hub = MonitorHub(engine, store)
+    val hub = MonitorHub(engine, store, nowMs)
     val control = ControlServer(hub)
     private val discovery = DiscoveryResponder(discoveryPort, hub::discoveryReply)
     /** Vive más que cualquier pantalla: abrir un driver no se cancela por cambiar de pestaña. */

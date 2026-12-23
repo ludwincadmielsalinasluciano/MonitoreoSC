@@ -218,6 +218,7 @@ void MonitorServer::receiveLoop() {
             s.jitter.store(k.jitterMsX10, std::memory_order_relaxed);
             s.latency.store(k.outputLatencyMsX10, std::memory_order_relaxed);
             s.rtt.store(k.rttMsX10, std::memory_order_relaxed);
+            s.glitches.store(k.deviceGlitchesKnown ? k.deviceGlitches : -1, std::memory_order_relaxed);
             s.lastSeenUs.store(monotonicMicros(), std::memory_order_release);
             EchoPacket echo;
             echo.clientTimeUs = k.clientTimeUs;
@@ -367,6 +368,7 @@ MusicianLink MonitorServer::link(int32_t slot) const {
     l.jitterMs = s.jitter.load(std::memory_order_relaxed) * 0.1;
     l.outputLatencyMs = s.latency.load(std::memory_order_relaxed) * 0.1;
     l.rttMs = s.rtt.load(std::memory_order_relaxed) * 0.1;
+    l.deviceGlitches = s.glitches.load(std::memory_order_relaxed);
     return l;
 }
 

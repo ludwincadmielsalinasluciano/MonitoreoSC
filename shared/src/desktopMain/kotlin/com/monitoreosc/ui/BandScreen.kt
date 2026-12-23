@@ -33,19 +33,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.monitoreosc.engine.LatencyProfile
 import com.monitoreosc.model.ChannelView
 import com.monitoreosc.model.MAX_CHANNELS
 import com.monitoreosc.model.MAX_MUSICIANS
 import com.monitoreosc.model.MixEdit
 import com.monitoreosc.server.CableKind
 import com.monitoreosc.server.HubState
+import com.monitoreosc.server.LinkHealth
+import com.monitoreosc.server.LinkLevel
 import com.monitoreosc.server.MonitorHub
 import com.monitoreosc.server.MusicianLink
 import com.monitoreosc.server.MusicianProfile
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private data class Live(val online: Boolean, val link: MusicianLink)
+private data class Live(val online: Boolean, val link: MusicianLink, val health: LinkHealth?)
 
 @Composable
 fun BandScreen(state: HubState) {
@@ -53,10 +56,11 @@ fun BandScreen(state: HubState) {
     val meters = rememberMeters(48) { server.engine.meters() }
     var selected by remember { mutableStateOf<String?>(null) }
     var newName by remember { mutableStateOf("") }
+    var reportNote by remember { mutableStateOf("") }
     val live by produceState(emptyMap<String, Live>(), server) {
         while (true) {
             val s = server.hub.state.value
-            value = s.seats.withIndex().mapNotNull { (slot, id) -> id?.let { it to Live(server.hub.isOnline(it), server.engine.link(slot)) } }.toMap()
+            value = s.seats.withIndex().mapNotNull { (slot, id) -> id?.let { it to Live(server.hub.isOnline(it), server.engine.link(slot), server.hub.health(it)) } }.toMap()
             delay(500)
         }
     }
@@ -76,6 +80,10 @@ fun BandScreen(state: HubState) {
                 Field("Preparar a un músico", newName, Modifier.weight(1f), "Nombre") { newName = it }
                 QuietButton("Crear", { selected = server.hub.addMusician(newName); newName = "" }, enabled = newName.isNotBlank())
             }
+            QuietButton("Guardar informe de conexión", {
+                server.io { reportNote = server.hub.saveLinkReport().fold({ "Guardado en $it" }, { "No se pudo guardar: ${it.message}" }) }
+            }, Modifier.fillMaxWidth())
+            if (reportNote.isNotEmpty()) Hint(reportNote)
         }
         if (person != null) key(person.id) { PersonMix(state, person, live[person.id], { meters.value }, Modifier.weight(1f)) }
     }
@@ -85,16 +93,20 @@ fun BandScreen(state: HubState) {
 private fun PersonRow(m: MusicianProfile, live: Live?, state: HubState, selected: Boolean, output: (Int) -> Float, onSelect: () -> Unit) {
     val slot = state.seatOf(m.id)
     val online = live?.online == true
+    val helpedName = state.sessions[m.id]?.helping?.let { id -> state.show.musicians.firstOrNull { it.id == id }?.name }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).background(if (selected) Msc.raised else Msc.panel, RoundedCornerShape(8.dp))
             .selectable(selected, role = Role.Tab, onClick = onSelect).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Dot(if (!online) Msc.line else if (live.link.connected && live.link.lossPercent > 0.5) Msc.solo else Msc.signal)
+        val health = live?.health?.takeIf { online && it.live }
+        Dot(if (!online) Msc.line else health?.worst?.color ?: Msc.signal)
         Column(Modifier.weight(1f)) {
             Text(m.name, fontSize = 15.sp, color = if (online || m.cablePair > 0) Msc.text else Msc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Hint(
                 when {
+                    helpedName != null -> "Ajusta la mezcla de $helpedName"
+                    health != null && health.worst != LinkLevel.Good -> trouble(health)
                     m.cablePair > 0 -> "Cable: salidas ${m.cablePair * 2 - 1} y ${m.cablePair * 2}" + if (online) " · con control" else ""
                     online && live.link.connected -> String.format(Locale.US, "%.0f ms · %d cortes", live.link.totalLatencyMs, live.link.dropouts)
                     online -> "Solo control"
@@ -106,6 +118,10 @@ private fun PersonRow(m: MusicianProfile, live: Live?, state: HubState, selected
         if (slot >= 0) MeterBar({ output(slot) }, Modifier.width(64.dp).height(6.dp))
     }
 }
+
+/** El problema en pocas palabras. La red va primero porque es lo que el técnico puede arreglar. */
+fun trouble(health: LinkHealth): String =
+    if (health.network >= (health.device ?: LinkLevel.Good)) "Red: ${health.network.label.lowercase()}" else "Su equipo: ${health.device?.label?.lowercase()}"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -140,8 +156,31 @@ private fun PersonMix(state: HubState, m: MusicianProfile, live: Live?, meters: 
 private fun PersonLink(state: HubState, m: MusicianProfile, live: Live?) {
     val server = LocalServer.current
     val link = live?.link
+    val session = state.sessions[m.id]
+    live?.health?.let { health ->
+        Panel(Modifier.fillMaxWidth(), "¿Le llega bien el sonido?") {
+            LinkHistory(health)
+            if (health.live && health.network != LinkLevel.Good) {
+                Hint("Dale más colchón aquí abajo. Si varios músicos están igual, revisa el canal en Red WiFi o acerca el router.", color = Msc.solo)
+            }
+            if (health.live && health.device != null && health.device != LinkLevel.Good) {
+                Hint("Su teléfono no da abasto, y más colchón no lo arregla. Que cierre otras apps, quite el ahorro de batería o use otro equipo.", color = Msc.solo)
+            }
+        }
+    }
+    if (session?.audio == true) {
+        Panel(Modifier.fillMaxWidth(), "Colchón contra cortes") {
+            if (session.latency == null) Hint("Su app es de una versión anterior y no deja cambiarlo desde aquí.")
+            else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LatencyProfile.entries.forEach { p -> Choice(p.label, session.latency == p) { server.hub.setLatency(m.id, p) } }
+                }
+                Hint("${session.latency.hint}. Cambia en su teléfono al momento y sin cortar el sonido.")
+            }
+        }
+    }
     if (link?.connected == true) {
-        Panel(Modifier.fillMaxWidth(), "Su red") {
+        Panel(Modifier.fillMaxWidth(), "Mediciones") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Reading("Retraso estimado", ms1(link.totalLatencyMs))
                 Reading("Salida del equipo", ms1(link.outputLatencyMs), color = if (link.outputLatencyMs > 35) Msc.solo else Msc.text)
@@ -166,7 +205,15 @@ private fun PersonLink(state: HubState, m: MusicianProfile, live: Live?) {
     Panel(Modifier.fillMaxWidth(), "Este músico") {
         BoundField("Nombre", m.name, m.id, Modifier.fillMaxWidth()) { if (it.isNotBlank()) server.hub.renameMusician(m.id, it) }
         val others = state.show.musicians.filter { it.id != m.id }
-        if (others.isNotEmpty()) Picker("Copiar la mezcla de", others, null, { it.name }, Modifier.fillMaxWidth()) { server.hub.copyMix(it.id, m.id) }
+        if (others.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Picker("Copiar la mezcla de", others, null, { it.name }, Modifier.weight(1f)) { server.hub.copyMix(it.id, m.id) }
+            Picker("Copiar solo los grupos de", others, null, { it.name }, Modifier.weight(1f)) { server.hub.copyGroups(it.id, m.id) }
+        }
+        val reserved = m.id.startsWith(MonitorHub.RESERVED)
+        SwitchRow(
+            "Puede ajustar la mezcla de los demás", m.id in state.settings.helpers, enabled = !reserved,
+            hint = if (reserved) "Se podrá activar cuando entre con su teléfono." else "Para quien ayuda desde el escenario. Oye y mueve la mezcla de cada músico en su propio teléfono.",
+        ) { server.hub.setHelper(m.id, it) }
         var sure by remember { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.seatOf(m.id) >= 0 && m.cablePair == 0) QuietButton("Desconectar", { server.hub.kick(m.id) })

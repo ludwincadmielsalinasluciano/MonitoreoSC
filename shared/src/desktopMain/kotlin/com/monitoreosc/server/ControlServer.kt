@@ -1,6 +1,8 @@
 package com.monitoreosc.server
 
+import com.monitoreosc.model.AssistRequest
 import com.monitoreosc.model.BankRequest
+import com.monitoreosc.model.CopyRequest
 import com.monitoreosc.model.EditRequest
 import com.monitoreosc.model.EditResponse
 import com.monitoreosc.model.ErrorResponse
@@ -96,6 +98,8 @@ class ControlServer(private val hub: MonitorHub, private val pollMs: Long = 10_0
             }
             "POST /api/mix" -> reply(x, EditResponse.serializer(), hub.edit(token(x), body(x, EditRequest.serializer())))
             "POST /api/bank" -> reply(x, EditResponse.serializer(), hub.bank(token(x), body(x, BankRequest.serializer())))
+            "POST /api/assist" -> reply(x, EditResponse.serializer(), hub.assist(token(x), body(x, AssistRequest.serializer())))
+            "POST /api/copy" -> reply(x, EditResponse.serializer(), hub.copy(token(x), body(x, CopyRequest.serializer())))
             "GET /api/meters" -> reply(x, MetersResponse.serializer(), hub.meters(token(x)))
             "POST /api/leave" -> {
                 requireJson(x)

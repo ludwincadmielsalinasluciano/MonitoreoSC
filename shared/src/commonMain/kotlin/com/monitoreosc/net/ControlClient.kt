@@ -1,6 +1,8 @@
 package com.monitoreosc.net
 
+import com.monitoreosc.model.AssistRequest
 import com.monitoreosc.model.BankRequest
+import com.monitoreosc.model.CopyRequest
 import com.monitoreosc.model.EditRequest
 import com.monitoreosc.model.EditResponse
 import com.monitoreosc.model.ErrorResponse
@@ -39,6 +41,12 @@ class ControlClient(host: String, port: Int) {
 
     fun bank(request: BankRequest): EditResponse =
         call("POST", "/bank", BankRequest.serializer(), request, EditResponse.serializer(), 4000)
+
+    fun assist(request: AssistRequest): EditResponse =
+        call("POST", "/assist", AssistRequest.serializer(), request, EditResponse.serializer(), 4000)
+
+    fun copy(request: CopyRequest): EditResponse =
+        call("POST", "/copy", CopyRequest.serializer(), request, EditResponse.serializer(), 4000)
 
     fun meters(): MetersResponse =
         call("GET", "/meters", null as KSerializer<Unit>?, null, MetersResponse.serializer(), 2000)

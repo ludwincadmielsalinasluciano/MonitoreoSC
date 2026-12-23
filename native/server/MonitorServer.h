@@ -70,6 +70,7 @@ struct MusicianLink {
     double jitterMs = 0.0;
     double outputLatencyMs = 0.0;
     double rttMs = 0.0;
+    int32_t deviceGlitches = -1; // -1 = su equipo no lo informa
 };
 
 /**
@@ -118,6 +119,7 @@ private:
         std::atomic<uint64_t> lastSeenUs{0};
         std::atomic<uint32_t> played{0}, lost{0}, recovered{0}, dropouts{0};
         std::atomic<uint16_t> buffer{0}, jitter{0}, latency{0}, rtt{0};
+        std::atomic<int32_t> glitches{-1};
         uint32_t flow = 0; // solo hilo de recepción
         MixEncoder encoder;
     };

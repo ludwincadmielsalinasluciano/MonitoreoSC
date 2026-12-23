@@ -51,6 +51,7 @@ public:
     float takePeak() { return mPeak.exchange(0.0f); }
     int64_t packets() const { return mPackets.load(); }
     int meterPackets() const { return mMeterPackets.load(); }
+    void setGlitches(int n) { mGlitches.store(n); }
 
 private:
     void network() {
@@ -67,6 +68,10 @@ private:
                 k.framesPlayed = static_cast<uint32_t>(s.framesPlayed);
                 k.dropouts = static_cast<uint32_t>(s.dropouts);
                 k.bufferMsX10 = static_cast<uint16_t>(s.bufferMs * 10.0);
+                if (mGlitches.load() >= 0) {
+                    k.deviceGlitchesKnown = 1;
+                    k.deviceGlitches = static_cast<uint16_t>(mGlitches.load());
+                }
                 mSocket.sendTo(mServer, &k, sizeof(k));
             }
             UdpAddress from;
@@ -99,6 +104,7 @@ private:
     std::atomic<float> mPeak{0.0f};
     std::atomic<int64_t> mPackets{0};
     std::atomic<int> mMeterPackets{0};
+    std::atomic<int> mGlitches{-1};
 };
 
 void openChannels(MonitorServer &server, int32_t slot, float gain) {
@@ -118,6 +124,7 @@ void testStreaming(MonitorServer &server, StreamCodec codec) {
     openChannels(server, 1, 0.0f);
     {
         FakeMusician a(server.port(), 111), b(server.port(), 222), intruder(server.port(), 999);
+        a.setGlitches(7);
         sleepMs(1500);
         a.takePeak();
         b.takePeak();
@@ -129,6 +136,8 @@ void testStreaming(MonitorServer &server, StreamCodec codec) {
         check(a.meterPackets() > 30, "Los medidores viajan con el audio");
         const auto link = server.link(0);
         check(link.connected && link.address == "127.0.0.1", "El servidor ve al músico conectado");
+        check(link.deviceGlitches == 7, "El servidor ve los tropiezos del equipo del músico");
+        check(server.link(1).deviceGlitches == -1, "Si el equipo no los cuenta, se sabe que falta el dato");
         const auto st = server.stats();
         check(st.activeMusicians == 2, "El servidor solo trabaja para los 2 músicos conectados");
         std::printf("[OK] Transmisión %s: colchón %.1f ms, %lld cortes, carga %.1f %%, peor bloque %.2f ms\n",

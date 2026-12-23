@@ -2,6 +2,7 @@ package com.monitoreosc.model
 
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
@@ -9,6 +10,7 @@ const val MAX_CHANNELS = 32
 const val MAX_MUSICIANS = 16
 const val MAX_GROUPS = 8
 const val MAX_CABLE_PAIRS = 8
+const val MAX_GROUP_NAME = 20
 
 /** Curva de fader de consola: 0.75 = 0 dB, 1.0 = +10 dB y 0 = silencio. */
 object Fader {
@@ -26,6 +28,18 @@ object Fader {
     }
 
     fun toGain(level: Float): Float = if (level <= 0f) 0f else dbToGain(toDb(level))
+
+    /** Inversa de toGain. Lo que no cabe en el recorrido del fader se queda en el tope. */
+    fun fromGain(gain: Float): Float {
+        if (gain <= 0f) return 0f
+        val db = 20f * log10(gain)
+        return when {
+            db >= -10f -> (db + 30f) / 40f
+            db >= -30f -> (db + 50f) / 80f
+            db >= -60f -> (db + 70f) / 160f
+            else -> (db + 90f) / 480f
+        }.coerceIn(0f, 1f)
+    }
 
     fun label(level: Float): String {
         val db = toDb(level)
@@ -180,6 +194,19 @@ data class SendSettings(
 @Serializable
 data class GroupSend(val level: Float = Fader.UNITY, val mute: Boolean = false)
 
+/** Qué canales van juntos y cómo se llama cada grupo. No incluye volúmenes. */
+@Serializable
+data class GroupLayout(
+    /** Grupo de cada canal: 0 = ninguno, 1..8. */
+    val groups: List<Int> = List(MAX_CHANNELS) { 0 },
+    val names: List<String> = List(MAX_GROUPS) { "" },
+) {
+    fun normalized() = GroupLayout(
+        List(MAX_CHANNELS) { (groups.getOrNull(it) ?: 0).coerceIn(0, MAX_GROUPS) },
+        List(MAX_GROUPS) { cleanText(names.getOrNull(it).orEmpty(), MAX_GROUP_NAME) },
+    )
+}
+
 @Serializable
 data class MasterSettings(
     val level: Float = Fader.UNITY,
@@ -208,6 +235,8 @@ data class MixSettings(
     val sends: List<SendSettings> = List(MAX_CHANNELS) { SendSettings() },
     val groups: List<GroupSend> = List(MAX_GROUPS) { GroupSend() },
     val master: MasterSettings = MasterSettings(),
+    /** null = usa los grupos del técnico; si no, el músico organizó los suyos. */
+    val layout: GroupLayout? = null,
 ) {
     /** Un archivo viejo o editado a mano puede traer listas de otro tamaño. */
     fun normalized() = MixSettings(
@@ -220,6 +249,7 @@ data class MixSettings(
             g.copy(level = g.level.safe(0f, 1f, Fader.UNITY))
         },
         master.sanitized(),
+        layout?.normalized(),
     )
 }
 
@@ -254,6 +284,9 @@ data class MixEdit(
     val solo: Boolean? = null,
     val strip: StripSettings? = null,
     val master: MasterSettings? = null,
+    /** Grupo al que pasa el canal `index`; 0 lo deja suelto. */
+    val group: Int? = null,
+    val name: String? = null,
 ) {
     companion object {
         const val SEND = "send"
@@ -262,6 +295,9 @@ data class MixEdit(
         const val MASTER = "master"
         const val CLEAR_SOLO = "clearSolo"
         const val RESET = "reset"
+        const val ASSIGN = "assign"
+        const val GROUP_NAME = "groupName"
+        const val TECH_GROUPS = "techGroups" // deja los grupos propios y vuelve a los del técnico
 
         fun level(ch: Int, v: Float) = MixEdit(SEND, ch, level = v)
         fun pan(ch: Int, v: Float) = MixEdit(SEND, ch, pan = v)
@@ -269,7 +305,12 @@ data class MixEdit(
         fun solo(ch: Int, v: Boolean) = MixEdit(SEND, ch, solo = v)
         fun strip(ch: Int, v: StripSettings?) = MixEdit(STRIP, ch, strip = v)
         fun master(v: MasterSettings) = MixEdit(MASTER, master = v)
+        fun assign(ch: Int, group: Int) = MixEdit(ASSIGN, ch, group = group)
+        fun groupName(group: Int, name: String) = MixEdit(GROUP_NAME, group - 1, name = name)
     }
+
+    /** Toca muchos canales, o su resultado depende de los volúmenes: no se puede juntar ni reordenar. */
+    val isBarrier get() = op == RESET || op == CLEAR_SOLO || op == ASSIGN || op == TECH_GROUPS
 
     /** Dos cambios con la misma clave se pueden juntar en uno antes de enviarlos. */
     val key get() = "$op:$index"
@@ -279,8 +320,13 @@ data class MixEdit(
     )
 }
 
-/** Aplica un cambio. `lockedChannels` se ignora cuando quien edita es el técnico. */
-fun MixSettings.apply(edit: MixEdit, lockedChannels: Set<Int> = emptySet()): MixSettings = when (edit.op) {
+/**
+ * Aplica un cambio. `lockedChannels` va vacío cuando quien edita es el técnico. `shared` son los
+ * grupos del técnico, de los que parte quien todavía no tiene los suyos.
+ */
+fun MixSettings.apply(
+    edit: MixEdit, lockedChannels: Set<Int> = emptySet(), shared: GroupLayout = GroupLayout(),
+): MixSettings = when (edit.op) {
     MixEdit.SEND -> if (edit.index !in sends.indices || edit.index in lockedChannels) this else copy(
         sends = sends.replaced(edit.index) {
             it.copy(
@@ -302,10 +348,66 @@ fun MixSettings.apply(edit: MixEdit, lockedChannels: Set<Int> = emptySet()): Mix
     MixEdit.MASTER -> edit.master?.let { copy(master = it.sanitized()) } ?: this
     MixEdit.CLEAR_SOLO -> copy(sends = sends.map { if (it.solo) it.copy(solo = false) else it })
     MixEdit.RESET -> {
-        val fresh = MixSettings()
+        // Los grupos propios son orden, no sonido: se conservan.
+        val fresh = MixSettings(layout = layout)
         fresh.copy(sends = fresh.sends.mapIndexed { i, s -> if (i in lockedChannels) sends[i] else s })
     }
+    // Un canal fijo no cambia de grupo: moverlo a uno silenciado sería una forma de saltarse el bloqueo.
+    MixEdit.ASSIGN -> if (edit.group == null || edit.index !in sends.indices || edit.index in lockedChannels) this else {
+        val current = layout ?: shared
+        val target = edit.group.coerceIn(0, MAX_GROUPS)
+        val from = groupSend(current.groups[edit.index])
+        copy(
+            sends = sends.replaced(edit.index) { it.movedBetween(from, groupSend(target)) },
+            layout = current.copy(groups = current.groups.replaced(edit.index) { target }),
+        )
+    }
+    MixEdit.GROUP_NAME -> if (edit.name == null || edit.index !in groups.indices) this else {
+        val current = layout ?: shared
+        copy(layout = current.copy(names = current.names.replaced(edit.index) { cleanText(edit.name, MAX_GROUP_NAME) }))
+    }
+    MixEdit.TECH_GROUPS -> withGroupsOf(null, lockedChannels, shared)
     else -> this
+}
+
+private fun MixSettings.groupSend(group: Int): GroupSend = groups.getOrNull(group - 1) ?: GroupSend()
+
+/** El canal cambia de grupo y suena igual: el fader compensa la diferencia entre los dos grupos. */
+private fun SendSettings.movedBetween(from: GroupSend, to: GroupSend): SendSettings {
+    val next = Fader.toGain(to.level)
+    return copy(
+        level = if (from.level == to.level || next <= 0f) level else Fader.fromGain(Fader.toGain(level) * Fader.toGain(from.level) / next),
+        mute = mute || from.mute,
+    )
+}
+
+/**
+ * Toma la organización de otra mezcla sin tocar lo que se oye: cada fader absorbe el volumen de su
+ * grupo anterior y los grupos nuevos empiezan en 0 dB. `other` nulo = los grupos del técnico.
+ */
+fun MixSettings.withGroupsOf(other: GroupLayout?, lockedChannels: Set<Int>, shared: GroupLayout): MixSettings {
+    val current = layout ?: shared
+    val wanted = other ?: shared
+    val groupOf = List(MAX_CHANNELS) { if (it in lockedChannels) current.groups[it] else wanted.groups[it] }
+    return copy(
+        sends = sends.mapIndexed { i, s -> s.movedBetween(groupSend(current.groups[i]), GroupSend()) },
+        groups = List(MAX_GROUPS) { GroupSend() },
+        layout = if (other == null && groupOf == shared.groups) null else GroupLayout(groupOf, wanted.names),
+    )
+}
+
+/** Reemplaza la mezcla por otra completa, salvo los canales que el técnico fijó. */
+fun MixSettings.replacedBy(other: MixSettings, lockedChannels: Set<Int>, shared: GroupLayout): MixSettings {
+    if (lockedChannels.isEmpty()) return other
+    val current = layout ?: shared
+    val wanted = other.layout ?: shared
+    val groupOf = List(MAX_CHANNELS) { if (it in lockedChannels) current.groups[it] else wanted.groups[it] }
+    return other.copy(
+        sends = other.sends.mapIndexed { i, s ->
+            if (i in lockedChannels) sends[i].movedBetween(groupSend(groupOf[i]), other.groupSend(groupOf[i])) else s
+        },
+        layout = if (other.layout == null && groupOf == shared.groups) null else GroupLayout(groupOf, wanted.names),
+    )
 }
 
 private inline fun <T> List<T>.replaced(index: Int, change: (T) -> T): List<T> =
@@ -338,7 +440,7 @@ fun compileSends(channels: List<ChannelSettings>, mix: MixSettings, activeChanne
         val channel = channels.getOrNull(i) ?: ChannelSettings()
         val send = mix.sends[i]
         val pair = channel.stereo && i + 1 < MAX_CHANNELS
-        val group = channel.group.takeIf { it in 1..MAX_GROUPS }?.let { mix.groups[it - 1] }
+        val group = (mix.layout?.groups?.get(i) ?: channel.group).takeIf { it in 1..MAX_GROUPS }?.let { mix.groups[it - 1] }
         val gain = Fader.toGain(send.level) * (group?.let { Fader.toGain(it.level) } ?: 1f)
         var bits = 0
         val audible = !channel.hidden && i < activeChannels

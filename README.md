@@ -2,7 +2,7 @@
 
 Monitoreo personal in-ear para bandas e iglesias. Una PC con Windows recibe los canales de la consola y cada músico arma y escucha su propia mezcla en su teléfono Android, con audífonos de cable. Está pensada para **PCs modestas, un router común de 5 GHz y teléfonos económicos**.
 
-> **Estado: 0.9.0, sin probar todavía en un ensayo real.** El programa está completo y pasa sus pruebas automáticas en la PC de desarrollo. Faltan las pruebas con consola, teléfonos, router y PC vieja. La lista está en [Qué falta comprobar](#qué-falta-comprobar).
+> **Estado: 0.10.0, sin probar todavía en un ensayo real.** El programa está completo y pasa sus pruebas automáticas en la PC de desarrollo. Faltan las pruebas con consola, teléfonos, router y PC vieja. La lista está en [Qué falta comprobar](#qué-falta-comprobar).
 
 ## Qué hace
 
@@ -10,7 +10,9 @@ Monitoreo personal in-ear para bandas e iglesias. Una PC con Windows recibe los 
 - Entrada desde una interfaz (WASAPI o ASIO, hasta 32 canales), archivos multipista (WAV, MP3, FLAC) o una banda de demostración para probar sin consola.
 - Nombres, iconos, pares estéreo, bloqueo y hasta 8 grupos de canales.
 - Paso alto, puerta, compresor y EQ por canal, con presets. Reverb y eco compartidos.
-- Vista de la banda: quién está conectado, su red y sus cortes. El técnico puede ajustar la mezcla de cualquier músico.
+- Vista de la banda: quién está conectado y cómo le llega el sonido. El técnico puede ajustar la mezcla de cualquier músico.
+- **Semáforo de conexión** por músico, con los últimos 5 minutos. Separa los fallos de la red de los del propio teléfono, porque se arreglan distinto. Se puede guardar un informe del ensayo.
+- Cambio del colchón de cada teléfono desde la PC, sin pedírselo al músico.
 - Tableros con hasta 20 versiones anteriores y guardado automático.
 - Grabación de cada canal por separado, para ensayar después sin consola.
 - Análisis de las redes WiFi vecinas y canal recomendado.
@@ -19,6 +21,8 @@ Monitoreo personal in-ear para bandas e iglesias. Una PC con Windows recibe los 
 **En el teléfono (músico)**
 - Entra escaneando un código QR, sin cuenta. PIN opcional.
 - Volumen, paneo, silencio y solo por canal; mezclas guardadas; EQ, reverb y eco propios.
+- **Grupos propios:** cada músico agrupa los canales a su manera, sin cambiar lo que oye ni los grupos de los demás. También puede copiar los grupos o la mezcla completa de un compañero.
+- **Ajustar la mezcla de otro:** con permiso del técnico, un teléfono puede ver, oír y mover la mezcla de otro músico. A quien recibe la ayuda se le avisa en pantalla.
 - Limitador siempre activo para proteger el oído.
 - Colchón automático: usa el mínimo retraso que su red permite y se reconecta solo.
 
@@ -26,13 +30,15 @@ Monitoreo personal in-ear para bandas e iglesias. Una PC con Windows recibe los 
 
 ## Primer uso
 
-1. Instala y abre `MonitoreoSC-0.9.0.exe` en la PC. Conéctala al router por cable de red.
+1. Instala y abre `MonitoreoSC-0.10.0.exe` en la PC. Conéctala al router por cable de red.
 2. En **Escenario** elige *Banda de demostración* y pulsa **Iniciar**. Si Windows pregunta por el firewall, permite las **redes privadas**.
 3. Con el teléfono en el WiFi de 5 GHz del mismo router, escanea el código QR y pulsa **Descargar la app**. Android pedirá permiso para instalar desde el navegador.
 4. Vuelve a escanear el código, pulsa **Abrir en la app** y conecta audífonos **de cable**. Bluetooth añade más de 100 ms.
 5. Cuando funcione, cambia la fuente a tu interfaz.
 
-Puertos: UDP 9940 (audio), UDP 9941 (búsqueda) y TCP 9942 (control y página web). Los tableros y las grabaciones se guardan en `Documentos\MonitoreoSC`.
+Si vienes de la 0.9.0, actualiza también la app de los teléfonos: vuelve a descargarla con el código QR. Con la app anterior se sigue oyendo y mezclando, pero sin las funciones nuevas.
+
+Puertos: UDP 9940 (audio), UDP 9941 (búsqueda) y TCP 9942 (control y página web). Los tableros, las grabaciones y los informes se guardan en `Documentos\MonitoreoSC`. Los informes no se envían a ningún lado.
 
 **Seguridad:** el control y el audio viajan sin cifrar por la red local. Usa una red con contraseña, activa el PIN si entra más gente y no abras estos puertos a internet.
 
@@ -49,7 +55,8 @@ Nada de esto se puede hacer sin el equipo real:
 | **0.4 PC vieja**, 16 canales × 4 músicos | < 50 % de un núcleo y sin cortes |
 | **Consola real** por WASAPI o ASIO | Aparecen todos los canales |
 | **Modo cable** con una interfaz de varias salidas | Cada par lleva la mezcla de su músico |
-| **Ensayo de 60 minutos** con 4 teléfonos | 3 cortes o menos por teléfono |
+| **Ensayo de 60 minutos** con 4 teléfonos. El informe de conexión dice si se cumplió | 3 cortes o menos por teléfono |
+| **Semáforo del equipo** con un teléfono lento | Marca tropiezos cuando el teléfono no da abasto |
 
 Empieza por 0.1. Si los teléfonos no bajan de 20 ms, usa el modo cable.
 

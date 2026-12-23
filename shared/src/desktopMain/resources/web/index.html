@@ -55,6 +55,12 @@ nav{display:flex}nav button{flex:1;background:none;border:0;border-radius:0;min-
 nav button[aria-selected=true]{color:var(--touch);font-weight:600}
 .param{display:grid;gap:0}.param div{display:flex;justify-content:space-between;font-size:14px;color:var(--muted)}.param output{color:var(--text)}
 .check{display:flex;gap:12px;align-items:center;font-size:15px;color:var(--text)}.check span{flex:1}.check small{display:block;color:var(--muted);font-size:13px}
+select{width:100%;min-height:48px;padding:0 12px;background:var(--raised);border:1px solid var(--line);border-radius:10px;color:inherit;font-size:16px}
+.wrap{flex-wrap:wrap;overflow:visible;padding:0}
+#helping{display:flex;align-items:center;gap:10px;margin:0 12px 8px;padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--touch) 24%,var(--bg))}
+#helping div{flex:1;min-width:0}#helping b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer}.pick i{width:4px;height:26px;border-radius:2px;background:var(--c);flex:none}
+.pick span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pick small{color:var(--muted);font-size:13px}.pick.fixed span{color:var(--muted)}
 .narrow{max-width:560px;margin:0 auto;display:grid;gap:12px}
 .line{display:flex;gap:8px;align-items:center}.line>:first-child{flex:1;min-width:0}
 dialog{background:var(--panel);color:var(--text);border:0;border-radius:14px;padding:18px;width:min(480px,calc(100vw - 32px));max-height:85vh}
@@ -78,9 +84,10 @@ dialog::backdrop{background:#000a}dialog>div{display:grid;gap:12px}
 </form>
 <div id="mixer" hidden>
   <header><b id="server"></b><i class="dot" id="dot"></i><span id="status" class="hint" role="status"></span></header>
+  <div id="helping" hidden><div><b id="helpname"></b><span class="hint" id="helphint" style="color:var(--text)"></span></div><button class="main" type="button" id="back">Volver a la mía</button></div>
   <main id="view"></main>
   <footer><div class="row" id="master"></div>
-    <nav role="tablist"><button role="tab" data-tab="mix">Mezcla</button><button role="tab" data-tab="sound">Mi sonido</button><button role="tab" data-tab="banks">Guardadas</button></nav>
+    <nav role="tablist"><button role="tab" data-tab="mix">Mezcla</button><button role="tab" data-tab="sound" id="soundtab">Mi sonido</button><button role="tab" data-tab="banks">Guardadas</button><button role="tab" data-tab="band" id="bandtab" hidden>Banda</button></nav>
   </footer>
 </div>
 <dialog id="sheet"><div></div></dialog>
@@ -94,7 +101,8 @@ const newId=()=>'web-'+[...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.
 const clientId=store.get('id')||(id=>(store.set('id',id),id))(newId())
 let token='',me='',pin=(location.hash.match(/pin=(\d{4,8})/)||[])[1]||''
 if(pin)history.replaceState(null,'','/')
-let state=null,mix=null,rev=0,ackRev=0,pending=new Map(),inFlight=[],barrier=0,sending=false,tab='mix',group=0,session=0,rows=[],dragging=false
+let state=null,mix=null,rev=0,ackRev=0,pending=new Map(),inFlight=[],barrier=0,sending=false,tab='mix',group=0,session=0,rows=[],sheetRows=[],dragging=false
+let notice='',noticeUntil=0,copyId=null,copyNote=''
 
 function el(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k==='class')e.className=v;else if(k.startsWith('on'))e.addEventListener(k.slice(2),v);else if(k in e&&typeof v!=='string')e[k]=v;else e.setAttribute(k,v)}e.append(...kids.filter(k=>k!=null));return e}
 
@@ -110,9 +118,19 @@ async function call(method,path,body,ms=5000){
 const wait=ms=>new Promise(r=>setTimeout(r,ms))
 
 // ---------------------------------------------------------------- mezcla (las mismas reglas que la app)
-const LEVEL=.6,UNITY=.75
+const LEVEL=.6,UNITY=.75,MAX_EDITS=128
 const freshMaster=()=>({level:UNITY,lowDb:0,midDb:0,highDb:0,comp:false,enhance:false,limiterDb:-3,reverb:.5,delay:.5})
-function locked(i){return !!state&&state.channels.some(c=>c.index===i&&c.locked)}
+const freshGroup=()=>({level:UNITY,mute:false})
+// Quien ajusta la mezcla de otro lo hace como técnico: nada está fijo para él.
+function locked(i){return !!state&&!state.person&&state.channels.some(c=>c.index===i&&c.locked)}
+const toGain=f=>f<=0?0:10**(toDb(f)/20)
+function fromGain(g){if(g<=0)return 0;const d=20*Math.log10(g);return Math.min(1,Math.max(0,d>=-10?(d+30)/40:d>=-30?(d+50)/80:d>=-60?(d+70)/160:(d+90)/480))}
+// Sin grupos propios se usan los del técnico, que llegan en la lista de canales.
+function techLayout(){const groups=Array(32).fill(0);state.channels.forEach(c=>groups[c.index]=c.group);return{groups,names:Array.from({length:8},(_,i)=>state.groupNames[i]||'')}}
+const layoutOf=m=>m.layout?structuredCloneSafe(m.layout):techLayout()
+const groupSend=(m,g)=>m.groups[g-1]||freshGroup()
+// El canal cambia de grupo y suena igual: su fader compensa la diferencia entre los dos grupos.
+function moveBetween(s,from,to){const next=toGain(to.level);if(from.level!==to.level&&next>0)s.level=fromGain(toGain(s.level)*toGain(from.level)/next);s.mute=s.mute||from.mute}
 function applyEdit(m,e){
   const s=m.sends[e.index]
   if((e.op==='send'||e.op==='strip')&&locked(e.index))return
@@ -121,24 +139,43 @@ function applyEdit(m,e){
   if(e.op==='group')for(const k of['level','mute'])if(e[k]!=null)m.groups[e.index][k]=e[k]
   if(e.op==='master')m.master={...e.master}
   if(e.op==='clearSolo')m.sends.forEach(x=>x.solo=false)
-  if(e.op==='reset'){m.sends.forEach((x,i)=>{if(!locked(i))m.sends[i]={level:LEVEL,pan:0,mute:false,solo:false}});m.groups.forEach(g=>{g.level=UNITY;g.mute=false});m.master=freshMaster()}
+  if(e.op==='reset'){m.sends.forEach((x,i)=>{if(!locked(i))m.sends[i]={level:LEVEL,pan:0,mute:false,solo:false}});m.groups=m.groups.map(freshGroup);m.master=freshMaster()}
+  if(e.op==='assign'&&!locked(e.index)){const l=layoutOf(m);moveBetween(s,groupSend(m,l.groups[e.index]),groupSend(m,e.group));l.groups[e.index]=e.group;m.layout=l}
+  if(e.op==='groupName'){const l=layoutOf(m);l.names[e.index]=e.name.trim().slice(0,20);m.layout=l}
+  if(e.op==='techGroups'){
+    const now=layoutOf(m).groups,tech=techLayout(),next=tech.groups.map((g,i)=>locked(i)?now[i]:g)
+    m.sends.forEach((x,i)=>moveBetween(x,groupSend(m,now[i]),freshGroup()));m.groups=m.groups.map(freshGroup)
+    if(next.every((g,i)=>g===tech.groups[i]))delete m.layout;else m.layout={groups:next,names:tech.names}
+  }
 }
-function queue(e){
-  if(e.op==='reset'||e.op==='clearSolo'){pending.set(e.op+':'+barrier++,e);return}
+// Cada cambio recuerda de quién es la mezcla: uno que sale tarde no cae en la de otro músico.
+function queue(q){
+  const e=q.edit,last=[...pending.values()].pop()
+  if(last&&last.person!==q.person)barrier++
+  // Tocan muchos canales o dependen de los volúmenes: no se juntan ni se reordenan.
+  if(['reset','clearSolo','assign','techGroups'].includes(e.op)){pending.set(e.op+':'+barrier++,q);return}
   const k=e.op+':'+(e.index||0)+':'+barrier,old=pending.get(k);pending.delete(k)
-  pending.set(k,old&&(e.op==='send'||e.op==='group')?{...old,...e}:e)
+  pending.set(k,{person:q.person,edit:old&&(e.op==='send'||e.op==='group')?{...old.edit,...e}:e})
 }
-function edit(e){queue(e);applyEdit(mix,e);paint();flush()}
+function edit(e){queue({person:state.person||'',edit:e});applyEdit(mix,e);paint();flush()}
 async function flush(){
   if(sending||!token)return
   sending=true
   const mine=session
   while(pending.size&&mine===session){
-    inFlight=[...pending.values()];pending.clear()
+    // Una petición lleva cambios de una sola mezcla.
+    const person=pending.values().next().value.person;inFlight=[]
+    for(const[k,q]of[...pending]){if(q.person!==person||inFlight.length>=MAX_EDITS)break;inFlight.push(q);pending.delete(k)}
     try{
-      const r=await call('POST','/mix',{rev,edits:inFlight});inFlight=[]
+      const r=await call('POST','/mix',{rev,person,edits:inFlight.map(q=>q.edit)});inFlight=[]
       ackRev=Math.max(ackRev,r.applied);rev=Math.max(rev,r.rev)
-    }catch(_){const newer=[...pending.values()],back=inFlight;pending.clear();inFlight=[];[...back,...newer].forEach(queue);await wait(400)}
+    }catch(e){
+      // Rechazado de verdad (le quitaron el permiso, el músico ya no existe): insistir no sirve.
+      const refused=[400,403,404].includes(e.status),newer=[...pending.values()],back=refused?[]:inFlight
+      pending.clear();inFlight=[];[...back,...newer].forEach(queue)
+      if(refused){rev=0;say(e.message)}
+      await wait(400)
+    }
     await wait(33)
   }
   sending=false
@@ -151,6 +188,8 @@ async function connect(){
     try{
       token='';const h=await call('POST','/hello',{clientId,name:me,pin,audio:false,version:1})
       token=h.token;rev=0;ackRev=0
+      // Al apagarse la pantalla se vuelve a entrar: quien estaba ayudando sigue con la misma mezcla.
+      if(state&&state.person)await call('POST','/assist',{person:state.person}).catch(()=>{})
       if(pending.size)flush()
       while(mine===session){
         let s
@@ -158,7 +197,11 @@ async function connect(){
         catch(e){if(e.status)throw e;status('Se perdió la conexión. Reintentando…','var(--mute)');await wait(800);continue}
         if(mine!==session)return
         if(s.rev<ackRev)continue
-        rev=Math.max(rev,s.rev);state=s;mix=structuredCloneSafe(s.mix);[...inFlight,...pending.values()].forEach(e=>applyEdit(mix,e))
+        const other=(state&&state.person||'')!==s.person
+        rev=Math.max(rev,s.rev);state=s;mix=structuredCloneSafe(s.mix);[...inFlight,...pending.values()].filter(q=>q.person===s.person).forEach(q=>applyEdit(mix,q.edit))
+        // Un canal abierto de una mezcla no se queda en pantalla al pasar a otra.
+        if(other){$('sheet').close();sheetRows=[];dragging=false;group=0;if(s.person)tab='mix';$('view').scrollTop=0}
+        if(tab==='band'&&!s.helper)tab='mix'
         $('join').hidden=true;$('mixer').hidden=false
         // Redibujar todo borraría lo que se está escribiendo: solo si cambió la estructura.
         if(!dragging&&shape()!==drawn)render();else paint()
@@ -175,6 +218,10 @@ async function connect(){
 const structuredCloneSafe=v=>JSON.parse(JSON.stringify(v))
 function fail(text,askPin){session++;token='';$('mixer').hidden=true;$('join').hidden=false;$('msg').textContent=text;$('msg').hidden=false;if(askPin){$('pinbox').hidden=false;$('pin').focus()}}
 function status(text,color){$('status').textContent=text;$('dot').style.background=color}
+// Un aviso que se queda unos segundos aunque la pantalla se siga actualizando.
+function say(text){notice=text;noticeUntil=Date.now()+5000;status(text,'var(--mute)')}
+async function ask(path,body){try{await call('POST',path,body);return true}catch(e){say(e.status?e.message:'No se pudo completar. Revisa la conexión.');return false}}
+const assist=person=>ask('/assist',{person})
 
 // ---------------------------------------------------------------- dibujo
 function toDb(f){return f<=0?-Infinity:f>=.5?40*f-30:f>=.25?80*f-50:f>=.0625?160*f-70:480*f-90}
@@ -200,24 +247,30 @@ function fader(label,get,set,color,enabled=true){
 function key(kind,label,get,set,enabled=true){const b=el('button',{class:'key '+kind,type:'button','aria-label':label,disabled:!enabled,onclick:()=>set(!get())},kind.toUpperCase());return{b,paint(){b.setAttribute('aria-pressed',get())}}}
 
 let masterRow,clearSolo,drawn=''
-const shape=()=>JSON.stringify([tab,group,state.serverName,state.channels,state.groupNames,state.banks])
+const groupOf=c=>mix.layout?mix.layout.groups[c.index]||0:c.group
+const groupNames=()=>mix.layout?mix.layout.names:state.groupNames
+const shape=()=>JSON.stringify([tab,group,state.serverName,state.channels,state.channels.map(groupOf),groupNames(),state.banks,state.person,state.personName,state.helper,state.cablePair,(tab==='band'||tab==='banks')&&state.people])
 function render(){
+  if(!state)return
   $('server').textContent=state.serverName
   document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab))
+  $('bandtab').hidden=!state.helper;$('soundtab').textContent=state.person?'Su sonido':'Mi sonido'
+  $('helping').hidden=!state.person;$('helpname').textContent='Mezcla de '+state.personName
+  $('helphint').textContent=(state.cablePair?'Escuchas lo mismo que ':'Lo que muevas lo oye ')+state.personName
   if(!masterRow){masterRow=fader('Volumen general',()=>mix.master.level,v=>edit({op:'master',master:{...mix.master,level:v}}),'#edf0f2');$('master').append(el('span',{class:'name',style:'--c:transparent;display:flex;align-items:center;font-weight:600'},'Todo'),masterRow.box,clearSolo=el('button',{type:'button',onclick:()=>edit({op:'clearSolo'})},'Quitar solo'))}
   const view=$('view'),top=view.scrollTop;rows=[];view.replaceChildren()
-  if(tab==='mix')renderMix(view);if(tab==='sound')renderSound(view);if(tab==='banks')renderBanks(view)
+  if(tab==='mix')renderMix(view);if(tab==='sound')renderSound(view);if(tab==='banks')renderBanks(view);if(tab==='band')renderBand(view)
   view.scrollTop=top;drawn=shape();paint()
 }
-const groupName=g=>state.groupNames[g-1]||'Grupo '+g
+const groupName=g=>groupNames()[g-1]||'Grupo '+g
+const chip=(t,on,c,f)=>{const b=el('button',{type:'button','aria-pressed':String(on),onclick:f},t);b.style.setProperty('--c',c);return b}
 function renderMix(view){
   if(!state.channels.length){view.append(el('p',{class:'hint'},'El técnico todavía no abrió los canales.'));return}
-  const groups=[...new Set(state.channels.map(c=>c.group).filter(g=>g>0))].sort((a,b)=>a-b)
+  const groups=[...new Set(state.channels.map(groupOf).filter(g=>g>0))].sort((a,b)=>a-b)
   if(!groups.includes(group))group=0
   const chips=el('div',{class:'chips'})
-  const chip=(t,on,c,f)=>{const b=el('button',{type:'button','aria-pressed':String(on),onclick:f},t);b.style.setProperty('--c',c);return b}
   if(groups.length){chips.append(chip('Todos',!group,COLORS[0],()=>{group=0;render()}));groups.forEach(g=>chips.append(chip(groupName(g),group===g,COLORS[g],()=>{group=g;render()})))}
-  if(groups.length)view.append(chips)
+  chips.append(el('button',{type:'button',onclick:openGroups},groups.length?'Editar grupos':'Agrupar canales'));view.append(chips)
   const list=el('div',{id:'rows'});view.append(list)
   if(group){
     const g=group-1,f=fader('Volumen del grupo',()=>mix.groups[g].level,v=>edit({op:'group',index:g,level:v}),COLORS[group]),m=key('m','Silenciar el grupo',()=>mix.groups[g].mute,v=>edit({op:'group',index:g,mute:v}))
@@ -225,8 +278,8 @@ function renderMix(view){
     list.append(el('div',{class:'row'},n,f.box,m.b));rows.push({paint(){f.paint(mix.groups[g].mute);m.paint()}})
   }
   for(const c of state.channels){
-    if(group&&c.group!==group)continue
-    const i=c.index,s=()=>mix.sends[i],free=!c.locked,color=COLORS[c.group]
+    if(group&&groupOf(c)!==group)continue
+    const i=c.index,s=()=>mix.sends[i],free=!locked(i),color=COLORS[groupOf(c)]
     const f=fader('Volumen de '+c.name,()=>s().level,v=>edit({op:'send',index:i,level:v}),color,free)
     const m=key('m','Silenciar '+c.name,()=>s().mute,v=>edit({op:'send',index:i,mute:v}),free),o=key('s','Escuchar solo '+c.name,()=>s().solo,v=>edit({op:'send',index:i,solo:v}),free)
     const note=[c.locked&&'Fijo',c.stereo&&'Estéreo'].filter(Boolean).join(' · ')
@@ -250,36 +303,79 @@ function renderSound(view){
   view.append(el('div',{class:'narrow'},p))
 }
 function sure(b,text,action){let armed=false;b.addEventListener('click',()=>{if(armed){action();return}armed=true;const old=b.textContent;b.textContent=text;b.className='danger';setTimeout(()=>{armed=false;b.textContent=old;b.className=''},3500)})}
-async function bank(action,name){try{await call('POST','/bank',{action,name})}catch(e){status(e.message,'var(--mute)')}}
+const bank=(action,name)=>ask('/bank',{action,name,person:state.person})
 function renderBanks(view){
   const name=el('input',{type:'text',maxlength:'24',placeholder:'Domingo, acústico…','aria-label':'Nombre de la mezcla'})
   const box=el('div',{class:'narrow'},el('form',{class:'panel',onsubmit:e=>{e.preventDefault();if(name.value.trim())bank('save',name.value.trim())}},el('h2',{},'Guardar esta mezcla'),el('div',{class:'line'},name,el('button',{class:'main'},'Guardar'))))
-  const list=el('div',{class:'panel'},el('h2',{},'Mis mezclas'))
+  const list=el('div',{class:'panel'},el('h2',{},state.person?'Mezclas de '+state.personName:'Mis mezclas'))
   if(!state.banks.length)list.append(el('p',{class:'hint'},'Aquí aparecerán las mezclas que guardes. Se quedan en la PC del técnico.'))
   state.banks.forEach(b=>{const del=el('button',{type:'button'},'Borrar');sure(del,'¿Borrar?',()=>bank('delete',b));list.append(el('div',{class:'line'},el('span',{},b),del,el('button',{type:'button',class:'main',onclick:()=>bank('load',b)},'Usar')))})
-  const reset=el('button',{type:'button'},'Reiniciar mi mezcla');sure(reset,'¿Seguro? Reiniciar',()=>{edit({op:'reset'});render()})
-  const out=el('button',{type:'button',onclick:()=>{const t=token;session++;call('POST','/leave').catch(()=>{});if(t)token='';drawn='';$('mixer').hidden=true;$('join').hidden=false;$('msg').hidden=true}},'Salir')
-  box.append(list,el('div',{class:'panel'},reset,out));view.append(box)
+  const reset=el('button',{type:'button'},state.person?'Reiniciar su mezcla':'Reiniciar mi mezcla');sure(reset,'¿Seguro? Reiniciar',()=>{edit({op:'reset'});render()})
+  const out=el('button',{type:'button',onclick:()=>{const t=token;session++;call('POST','/leave').catch(()=>{});if(t)token='';drawn='';state=mix=null;tab='mix';$('mixer').hidden=true;$('join').hidden=false;$('msg').hidden=true}},'Salir')
+  box.append(list,copyPanel()||'',el('div',{class:'panel'},reset,out));view.append(box)
 }
+function copyPanel(){
+  const from=[...(state.person?[{id:'',name:'Mi mezcla'}]:[]),...state.people.filter(p=>p.id!==state.person)]
+  if(!from.length)return null
+  if(!from.some(p=>p.id===copyId))copyId=from[0].id
+  const pick=el('select',{'aria-label':'De quién',onchange:()=>{copyId=pick.value;note.textContent=copyNote=''}},...from.map(p=>el('option',{value:p.id},p.name)));pick.value=copyId
+  const note=el('p',{class:'hint',role:'status',style:'color:var(--signal)'},copyNote)
+  const copy=async(what,text)=>{const name=pick.selectedOptions[0].textContent;if(await ask('/copy',{from:pick.value,what,person:state.person})){copyNote=text+name+'.';if(tab==='banks')render()}}
+  const all=el('button',{type:'button'},'Toda su mezcla');sure(all,'¿Reemplazar la de la pantalla?',()=>copy('mix','Mezcla copiada de '))
+  return el('div',{class:'panel'},el('h2',{},'Copiar de un compañero'),pick,el('p',{class:'hint'},'Solo sus grupos: ordena los canales igual y no cambia ningún volumen. Toda su mezcla: reemplaza la que está en pantalla.'),
+    el('div',{class:'chips wrap'},el('button',{type:'button',onclick:()=>copy('groups','Grupos copiados de ')},'Solo sus grupos'),all),note)
+}
+function renderBand(view){
+  const p=el('div',{class:'panel'},el('h2',{},'Ajustar la mezcla de otro músico'),el('p',{class:'hint'},state.cablePair?'Vas a oír y mover su mezcla desde aquí. La tuya te espera como la dejaste.':'Vas a mover su mezcla desde aquí. La tuya te espera como la dejaste.'))
+  if(!state.people.length)p.append(el('p',{class:'hint'},'Aquí aparecerá cada músico cuando entre.'))
+  for(const m of state.people)p.append(el('div',{class:'line'},el('span',{},m.name,m.online?null:el('p',{class:'hint'},'Desconectado')),m.id===state.person?el('span',{class:'hint'},'En pantalla'):el('button',{type:'button',onclick:()=>assist(m.id)},'Ajustar')))
+  view.append(el('div',{class:'narrow'},p))
+}
+// Se elige un grupo y se marcan todos sus canales de una vez, sin entrar canal por canal.
+function openGroups(){
+  let g=group||1
+  const body=$('sheet').firstElementChild,own=[]
+  const chips=el('div',{class:'chips wrap'})
+  for(let n=1;n<=8;n++){const b=chip('',false,COLORS[n],()=>{g=n;name.value=groupNames()[g-1]||'';paint()});chips.append(b);own.push({paint(){b.textContent=groupName(n);b.setAttribute('aria-pressed',g===n)}})}
+  const name=el('input',{type:'text',maxlength:'20',placeholder:'Batería, voces…',oninput:()=>edit({op:'groupName',index:g-1,name:name.value})})
+  own.push({paint(){if(document.activeElement!==name)name.value=groupNames()[g-1]||''}})
+  const list=el('div',{})
+  for(const c of state.channels){
+    const fixed=locked(c.index),box=el('input',{type:'checkbox',disabled:fixed,onchange:()=>edit({op:'assign',index:c.index,group:box.checked?g:0})}),bar=el('i'),note=el('small')
+    list.append(el('label',{class:'pick'+(fixed?' fixed':'')},box,bar,el('span',{},(c.icon?c.icon+' ':'')+c.name),note))
+    own.push({paint(){const now=groupOf(c);box.checked=now===g;bar.style.setProperty('--c',COLORS[now]);note.textContent=fixed?'Fijo':now&&now!==g?groupName(now):''}})
+  }
+  const tech=el('button',{type:'button',onclick:()=>{edit({op:'techGroups'});closeSheet()}},'Volver a los grupos del técnico');own.push({paint(){tech.hidden=!mix.layout}})
+  body.replaceChildren(el('div',{class:'line'},el('h2',{},'Grupos de esta mezcla'),el('button',{type:'button',onclick:closeSheet},'Listo')),
+    el('p',{class:'hint'},'Cada grupo se sube, baja o silencia con un solo control. Agrupar no cambia los volúmenes ni afecta a los demás músicos.'),chips,el('label',{},'Nombre del grupo',name),list,tech)
+  openSheet(own)
+}
+// La lista de atrás pudo cambiar mientras el cuadro estaba abierto: al cerrar se dibuja de nuevo.
+function openSheet(own){const d=$('sheet');sheetRows=own;d.onclose=()=>{if(!d.open)closeSheet()};d.showModal();paint()}
+// No espera al evento `close`: el navegador lo puede entregar tarde.
+function closeSheet(){$('sheet').close();sheetRows=[];dragging=false;render()}
 function openChannel(c){
-  const i=c.index,s=()=>mix.sends[i],keep=rows;rows=[...rows]
+  const i=c.index,s=()=>mix.sends[i],fixed=locked(i),keep=rows;rows=[]
   const pan=param(c.stereo?'Balance':'Posición',()=>s().pan,v=>edit({op:'send',index:i,pan:Math.abs(v)<.05?0:v}),-1,1,.01,v=>v<-.02?Math.round(-v*100)+' izq.':v>.02?Math.round(v*100)+' der.':'Centro')
-  const d=$('sheet'),body=d.firstElementChild
-  body.replaceChildren(el('div',{class:'line'},el('h2',{},c.name),el('button',{type:'button',onclick:()=>d.close()},'Listo')))
-  if(c.locked){body.append(el('p',{class:'hint'},'El técnico fijó este canal. Puedes verlo, pero no moverlo.'));pan.querySelector('input').disabled=true}
+  const own=rows;rows=keep
+  const body=$('sheet').firstElementChild
+  body.replaceChildren(el('div',{class:'line'},el('h2',{},c.name),el('button',{type:'button',onclick:closeSheet},'Listo')))
+  if(fixed){body.append(el('p',{class:'hint'},'El técnico fijó este canal. Puedes verlo, pero no moverlo.'));pan.querySelector('input').disabled=true}
   body.append(pan)
   const strip=s().strip
-  body.append(el('p',{class:'hint'},strip?'Usas tu propio sonido en este canal.':'Usas el sonido del técnico en este canal.'))
-  if(strip&&!c.locked)body.append(el('button',{type:'button',onclick:()=>{edit({op:'strip',index:i});d.close()}},'Volver al sonido del técnico'))
-  d.onclose=()=>{rows=keep;dragging=false};d.showModal();paint()
+  body.append(el('p',{class:'hint'},strip?'Este canal tiene un sonido propio en esta mezcla.':'Este canal usa el sonido del técnico.'))
+  if(strip&&!fixed)body.append(el('button',{type:'button',onclick:()=>{edit({op:'strip',index:i});closeSheet()}},'Volver al sonido del técnico'))
+  openSheet(own)
 }
 function paint(){
   if(!mix)return
-  rows.forEach(r=>r.paint())
+  rows.forEach(r=>r.paint());sheetRows.forEach(r=>r.paint())
   // Va junto al volumen general para que los canales no se muevan de lugar al aparecer.
   if(masterRow){masterRow.paint(mix.master.level<=0);clearSolo.hidden=!mix.sends.some(s=>s.solo)}
-  if(!state.running)status('El servidor está detenido','var(--solo)')
+  if(Date.now()<noticeUntil)status(notice,'var(--mute)')
+  else if(!state.running)status('El servidor está detenido','var(--solo)')
   else if(!state.sourceConnected)status('El servidor perdió la interfaz','var(--solo)')
+  else if(state.helpedBy)status(state.helpedBy+' ajusta tu mezcla','var(--touch)')
   else status(state.cablePair?'Salidas '+(state.cablePair*2-1)+' y '+state.cablePair*2:'Solo control','var(--signal)')
 }
 const pos=p=>p<=.001?0:Math.min(1,Math.max(0,(20*Math.log10(p)+60)/60))
@@ -290,7 +386,8 @@ async function meters(){
     await wait(150)
   }
 }
-document.querySelector('nav').addEventListener('click',e=>{const t=e.target.dataset.tab;if(t){tab=t;$('view').scrollTop=0;render()}})
+document.querySelector('nav').addEventListener('click',e=>{const t=e.target.dataset.tab;if(t){tab=t;copyNote='';$('view').scrollTop=0;render()}})
+$('back').addEventListener('click',()=>assist(''))
 $('join').addEventListener('submit',e=>{e.preventDefault();me=$('who').value.trim();if(!me)return;store.set('name',me);pin=$('pin').value.trim()||pin;$('msg').hidden=true;connect()})
 // Al volver de la pantalla apagada, el navegador pudo congelar la consulta.
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&token&&!$('mixer').hidden)connect()})
