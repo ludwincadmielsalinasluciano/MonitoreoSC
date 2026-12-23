@@ -72,6 +72,10 @@ int32_t OpusCodec::decodeLostFrame(float *outPcm, int32_t frameSamples) {
     return opus_decode_float(mDecoder, nullptr, 0, outPcm, frameSamples, 0);
 }
 
+void OpusCodec::resetDecoder() {
+    if (mDecoder) opus_decoder_ctl(mDecoder, OPUS_RESET_STATE);
+}
+
 int32_t OpusCodec::lookaheadSamples() const {
     if (!mEncoder) return 0;
     opus_int32 delay = 0;

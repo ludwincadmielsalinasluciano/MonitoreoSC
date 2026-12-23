@@ -77,6 +77,11 @@ public:
             LOGE("setBufferSizeInFrames falló: %s", oboe::convertToText(sizeResult.error()));
         }
 
+        // Empieza en dos ráfagas y sube de una en una solo si este teléfono no alcanza.
+        if (cfg.preferredBufferFrames <= 0) mTuner = std::make_unique<oboe::LatencyTuner>(*mStream);
+        // Avisa al sistema de la fecha límite para que no baje la velocidad del procesador.
+        mStream->setPerformanceHintEnabled(true);
+
         mChannels = mStream->getChannelCount();
         return kBackendOk;
     }
@@ -132,6 +137,7 @@ public:
     void close() override {
         if (mStream) {
             mStream->close();
+            mTuner.reset(); // guarda una referencia al flujo
             mStream.reset();
         }
     }
@@ -162,6 +168,7 @@ public:
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream * /*stream*/, void *audioData,
                                           int32_t numFrames) override {
         if (!audioData) return oboe::DataCallbackResult::Continue;
+        if (mTuner) mTuner->tune();
         if (mIsInput) {
             if (mOnCapture) {
                 mOnCapture(mUserData, static_cast<const float *>(audioData), numFrames, mChannels);
@@ -182,6 +189,7 @@ public:
 
 private:
     std::shared_ptr<oboe::AudioStream> mStream;
+    std::unique_ptr<oboe::LatencyTuner> mTuner;
     int32_t mChannels = 2;
     bool mIsInput = false;
     RenderCallback mOnRender = nullptr;

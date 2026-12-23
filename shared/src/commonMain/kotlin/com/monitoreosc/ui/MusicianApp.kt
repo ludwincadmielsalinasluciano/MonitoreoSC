@@ -1,0 +1,352 @@
+package com.monitoreosc.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.monitoreosc.engine.ClientStats
+import com.monitoreosc.engine.DeviceChecks
+import com.monitoreosc.engine.LatencyProfile
+import com.monitoreosc.engine.LocalStore
+import com.monitoreosc.engine.NativeClient
+import com.monitoreosc.engine.NativeEngine
+import com.monitoreosc.model.BankRequest
+import com.monitoreosc.model.MixEdit
+import com.monitoreosc.musician.LinkStatus
+import com.monitoreosc.musician.MusicianSession
+import com.monitoreosc.musician.MusicianUi
+import com.monitoreosc.musician.NativeAudioReceiver
+import com.monitoreosc.musician.ServerAddress
+import com.monitoreosc.musician.summary
+import com.monitoreosc.net.DiscoveryClient
+import com.monitoreosc.net.FoundServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+/** Vive fuera de la pantalla: girar el teléfono o cambiar de app no corta el sonido. */
+object MusicianRuntime {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val session by lazy { MusicianSession(scope) }
+
+    /** Dirección recibida al abrir la app desde el QR. */
+    val invitation = MutableStateFlow<ServerAddress?>(null)
+}
+
+@Composable
+fun MusicianApp(chooseOutput: Boolean = false) {
+    val session = MusicianRuntime.session
+    val ui by session.ui.collectAsState()
+    Box(Modifier.fillMaxSize().background(Msc.bg).safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+        var testing by remember { mutableStateOf(false) }
+        when {
+            ui.inMixer -> MusicianMixer(session, ui)
+            testing -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                QuietButton("Volver", { testing = false })
+                DiagnosticsScreen(Modifier.weight(1f))
+            }
+            else -> ConnectScreen(session, ui, chooseOutput) { testing = true }
+        }
+    }
+}
+
+@Composable
+private fun ConnectScreen(session: MusicianSession, ui: MusicianUi, chooseOutput: Boolean, onTest: () -> Unit) {
+    var name by remember { mutableStateOf(LocalStore.get("name").orEmpty()) }
+    var address by remember { mutableStateOf(LocalStore.get("address").orEmpty()) }
+    var pin by remember { mutableStateOf("") }
+    var cableOnly by remember { mutableStateOf(LocalStore.get("cableOnly") == "1") }
+    var found by remember { mutableStateOf<List<FoundServer>>(emptyList()) }
+    var scanned by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf("") }
+    val invitation by MusicianRuntime.invitation.collectAsState()
+    val busy = ui.status == LinkStatus.Connecting
+
+    LaunchedEffect(busy) {
+        while (!busy) {
+            found = withContext(Dispatchers.IO) { runCatching { DiscoveryClient.scan() }.getOrDefault(emptyList()) }
+            scanned = true
+            delay(2500)
+        }
+    }
+
+    fun join(server: ServerAddress) {
+        problem = ""
+        if (name.isBlank()) { problem = "Escribe tu nombre para que el técnico te reconozca."; return }
+        LocalStore.put("name", name.trim())
+        LocalStore.put("address", if (server.port == com.monitoreosc.model.CONTROL_PORT) server.host else "${server.host}:${server.port}")
+        LocalStore.put("cableOnly", if (cableOnly) "1" else "0")
+        MusicianRuntime.invitation.value = null
+        session.connect(server.copy(pin = server.pin.ifEmpty { pin }), name.trim(), audio = !cableOnly)
+    }
+
+    Column(
+        Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text("Tu mezcla, en tus oídos", fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, color = Msc.text, modifier = Modifier.padding(top = 12.dp))
+        Field("Tu nombre", name, Modifier.fillMaxWidth(), "Ana, bajo, batería…") { name = it }
+
+        val message = problem.ifEmpty { ui.message }
+        if (message.isNotEmpty()) {
+            Text(
+                message, Modifier.fillMaxWidth().background(Msc.raised, RoundedCornerShape(10.dp)).padding(14.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                fontSize = 14.sp, lineHeight = 19.sp, color = if (ui.status == LinkStatus.Rejected || problem.isNotEmpty()) Msc.mute else Msc.text,
+            )
+        }
+        if (busy) {
+            QuietButton("Cancelar", { session.disconnect() }, Modifier.fillMaxWidth())
+            return@Column
+        }
+
+        invitation?.let { inv ->
+            Panel(Modifier.fillMaxWidth(), "Invitación del código QR") {
+                Hint("Servidor en ${inv.host}")
+                MainButton("Entrar", { join(inv) }, Modifier.fillMaxWidth())
+            }
+        }
+
+        val pinNeeded = found.any { it.reply.pin } || (ui.status == LinkStatus.Rejected && "PIN" in ui.message)
+        if (pinNeeded) Field("PIN del servidor", pin, Modifier.fillMaxWidth(), "Te lo da el técnico") { pin = it.filter(Char::isDigit).take(8) }
+
+        Panel(Modifier.fillMaxWidth(), "Servidores en esta red") {
+            if (found.isEmpty()) {
+                Hint(if (scanned) "Todavía no aparece ninguno. Revisa que el teléfono esté en el WiFi del escenario, o escanea el código QR de la PC con la cámara." else "Buscando…")
+            }
+            found.forEach { server ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).background(Msc.raised, RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button) { join(ServerAddress(server.host, server.reply.port)) }.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(server.reply.name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Msc.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Hint(server.host + if (server.reply.pin) " · pide PIN" else "")
+                    }
+                    Text("Entrar", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Msc.touch)
+                }
+            }
+        }
+
+        Panel(Modifier.fillMaxWidth(), "Entrar con la dirección") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Field("Dirección", address, Modifier.weight(1f), "192.168.0.10") { address = it }
+                MainButton("Entrar", {
+                    val parsed = MusicianSession.parseAddress(address)
+                    if (parsed == null) problem = "Esa dirección no es válida. Debe verse como 192.168.0.10" else join(parsed)
+                }, enabled = address.isNotBlank())
+            }
+        }
+
+        SwitchRow("Mis audífonos van por cable a la interfaz", cableOnly, hint = "El teléfono solo controla la mezcla y no recibe audio.") { cableOnly = it }
+        if (chooseOutput && !cableOnly) OutputPicker()
+        Checklist()
+        // En Windows las mismas pruebas están en el menú del servidor.
+        if (!chooseOutput) QuietButton("Medir este teléfono y su WiFi", onTest, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun OutputPicker() {
+    val devices = remember { NativeEngine.listOutputDevices() }
+    var id by remember { mutableStateOf(NativeAudioReceiver.deviceId) }
+    Picker("Salida de audio", listOf(null) + devices, devices.firstOrNull { it.id == id }, { it?.name ?: "La predeterminada de Windows" }) {
+        id = it?.id.orEmpty()
+        NativeAudioReceiver.deviceId = id
+    }
+}
+
+@Composable
+private fun Checklist() {
+    var checks by remember { mutableStateOf(DeviceChecks.run()) }
+    LaunchedEffect(Unit) { while (true) { delay(2000); checks = DeviceChecks.run() } }
+    Panel(Modifier.fillMaxWidth(), "Antes de tocar") {
+        checks.forEach { c ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Dot(when (c.ok) { true -> Msc.signal; false -> Msc.mute; null -> Msc.muted }, Modifier.padding(top = 5.dp))
+                Column {
+                    Text(c.title, fontSize = 15.sp, color = Msc.text)
+                    if (c.ok != true) Hint(c.hint)
+                }
+            }
+        }
+    }
+}
+
+private enum class MusicianTab(val label: String) { Mix("Mezcla"), Sound("Mi sonido"), Banks("Guardadas"), Link("Conexión") }
+
+@Composable
+private fun MusicianMixer(session: MusicianSession, ui: MusicianUi) {
+    var tab by remember { mutableStateOf(MusicianTab.Mix) }
+    var stats by remember { mutableStateOf(ClientStats()) }
+    LaunchedEffect(ui.audio) { while (ui.audio) { stats = NativeClient.stats(); delay(500) } }
+    val meters = rememberMeters(33, ui.audio) {
+        if (ui.audio) NativeClient.meters().let { m -> FloatArray(33) { if (it < 32) m.getOrElse(it) { 0f } else NativeClient.stats().outputPeak } }
+        else session.remoteMeters?.let { (it.inputs + it.output).toFloatArray() }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        StatusBar(ui, stats)
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp)) {
+            when (tab) {
+                MusicianTab.Mix -> MixerList(ui.state.channels, ui.state.groupNames, ui.mix, { meters.value }, false, session::edit, Modifier.fillMaxSize())
+                MusicianTab.Sound -> Scrolled {
+                    Panel(Modifier.fillMaxWidth(), "Sonido de toda mi mezcla") { MasterEditor(ui.mix.master) { session.edit(MixEdit.master(it)) } }
+                }
+                MusicianTab.Banks -> Scrolled { Banks(session, ui) }
+                MusicianTab.Link -> Scrolled { LinkPanel(session, ui, stats) }
+            }
+        }
+        MasterFader(ui.mix, { meters.value[32] }, Modifier.background(Msc.panel).padding(horizontal = 12.dp, vertical = 8.dp), session::edit)
+        Row(Modifier.fillMaxWidth().background(Msc.panel)) {
+            MusicianTab.entries.forEach { t ->
+                Box(
+                    Modifier.weight(1f).heightIn(min = 52.dp).selectable(tab == t, role = Role.Tab) { tab = t },
+                    contentAlignment = Alignment.Center,
+                ) { Text(t.label, fontSize = 14.sp, maxLines = 1, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal, color = if (tab == t) Msc.touch else Msc.muted) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Scrolled(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            Modifier.widthIn(max = 620.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) { content() }
+    }
+}
+
+@Composable
+private fun StatusBar(ui: MusicianUi, stats: ClientStats) {
+    val (color, text) = when {
+        ui.status == LinkStatus.Reconnecting && !(ui.audio && stats.playing) -> Msc.mute to ui.message
+        !ui.state.running -> Msc.solo to "El servidor está detenido"
+        !ui.state.sourceConnected -> Msc.solo to "El servidor perdió la interfaz de audio"
+        ui.status == LinkStatus.Reconnecting -> Msc.solo to "Suena, pero sin control de la mezcla"
+        !ui.audio -> Msc.signal to if (ui.state.cablePair > 0) "Salidas ${ui.state.cablePair * 2 - 1} y ${ui.state.cablePair * 2}" else "Solo control"
+        stats.playing -> Msc.signal to (stats.estimatedLatencyMs?.let { String.format(Locale.US, "Sonando · %.0f ms", it) } ?: "Sonando")
+        else -> Msc.solo to stats.summary()
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(ui.state.serverName, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Msc.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Dot(color)
+        Text(text, fontSize = 13.sp, color = Msc.muted, maxLines = 2)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Banks(session: MusicianSession, ui: MusicianUi) {
+    var name by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    Panel(Modifier.fillMaxWidth(), "Guardar esta mezcla") {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Field("Nombre", name, Modifier.weight(1f), "Domingo, acústico…") { name = it }
+            MainButton("Guardar", { session.bank(BankRequest.SAVE, name.trim()); name = "" }, enabled = name.isNotBlank())
+        }
+        if (ui.message.isNotEmpty()) Hint(ui.message, color = Msc.mute)
+    }
+    Panel(Modifier.fillMaxWidth(), "Mis mezclas") {
+        if (ui.state.banks.isEmpty()) Hint("Aquí aparecerán las mezclas que guardes. Se quedan en la PC del técnico.")
+        ui.state.banks.forEach { bank ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(bank, Modifier.weight(1f), fontSize = 16.sp, color = Msc.text)
+                if (deleting == bank) {
+                    MainButton("Borrar", { session.bank(BankRequest.DELETE, bank); deleting = null }, danger = true)
+                    QuietButton("No", { deleting = null })
+                } else {
+                    QuietButton("Borrar", { deleting = bank })
+                    MainButton("Usar", { session.bank(BankRequest.LOAD, bank) })
+                }
+            }
+        }
+    }
+    Panel(Modifier.fillMaxWidth(), "Empezar de cero") {
+        Hint("Pone todos los canales en su volumen inicial y quita tus efectos. Guarda antes si quieres conservar esta mezcla.")
+        var sure by remember { mutableStateOf(false) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (sure) {
+                MainButton("Sí, reiniciar", { session.edit(MixEdit(MixEdit.RESET)); sure = false }, danger = true)
+                QuietButton("Cancelar", { sure = false })
+            } else QuietButton("Reiniciar mi mezcla", { sure = true })
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinkPanel(session: MusicianSession, ui: MusicianUi, s: ClientStats) {
+    if (ui.audio) {
+        Panel(Modifier.fillMaxWidth(), "Retraso y red") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Reading("Retraso estimado", s.estimatedLatencyMs?.let { ms1(it) } ?: "—")
+                Reading("Salida de este equipo", if (s.outputLatencyMs < 0) "—" else ms1(s.outputLatencyMs))
+                Reading("Colchón contra cortes", ms1(s.bufferMs))
+                Reading("Variación de la red", ms1(s.jitterMs))
+                Reading("Viaje de ida y vuelta", if (s.rttMs < 0) "—" else ms1(s.rttMs))
+                Reading("Cortes", s.dropouts.toString(), color = if (s.dropouts > 3) Msc.mute else Msc.text)
+                Reading("Paquetes rescatados", s.framesRecovered.toString())
+            }
+            if (s.outputLatencyMs > 35) {
+                Hint("Este equipo tarda ${ms1(s.outputLatencyMs)} solo en sacar el sonido. Para tocar o cantar conviene otro teléfono, o usar los audífonos por cable a la interfaz.", color = Msc.solo)
+            }
+        }
+        var profile by remember { mutableStateOf(session.profile) }
+        Panel(Modifier.fillMaxWidth(), "Cuánto arriesgar") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LatencyProfile.entries.forEach { p -> Choice(p.label, profile == p) { profile = p; session.changeProfile(p) } }
+            }
+            Hint(profile.hint)
+        }
+    }
+    Panel(Modifier.fillMaxWidth(), "Sesión") {
+        Hint("${ui.state.serverName} · ${ui.server?.host.orEmpty()}")
+        QuietButton("Salir", { session.disconnect() })
+    }
+}
+
+private fun ms1(v: Double) = String.format(Locale.US, "%.1f ms", v)

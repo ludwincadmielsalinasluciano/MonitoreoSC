@@ -1,82 +1,67 @@
 package com.monitoreosc
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
+import com.monitoreosc.musician.LinkStatus
+import com.monitoreosc.musician.MusicianSession
+import com.monitoreosc.ui.MscTheme
+import com.monitoreosc.ui.MusicianApp
+import com.monitoreosc.ui.MusicianRuntime
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private lateinit var lowLatencyLock: WifiLowLatencyLock
+    private lateinit var wifi: WifiBinding
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         super.onCreate(savedInstanceState)
-        // Mantener pantalla encendida para permitir WiFi de baja latencia en pruebas 0.1/0.2.
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        lowLatencyLock = WifiLowLatencyLock(this)
+        wifi = WifiBinding(this).also { it.start() }
+        if (savedInstanceState == null) readInvitation(intent)
 
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF101215))) {
-                AndroidPhase0Screen(lowLatencyLock)
+        lifecycleScope.launch {
+            MusicianRuntime.session.ui.map { it.status != LinkStatus.Idle && it.status != LinkStatus.Rejected }.distinctUntilChanged().collect { busy ->
+                // El WiFi de baja latencia de Android solo funciona con la pantalla encendida.
+                if (busy) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (busy) requestNotifications()
             }
         }
-    }
-}
-
-@Composable
-private fun AndroidPhase0Screen(lock: WifiLowLatencyLock) {
-    var lockActive by remember { mutableStateOf(false) }
-
-    DisposableEffect(Unit) {
-        onDispose { lock.release() }
+        setContent { MscTheme { MusicianApp() } }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF101215))
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text("MonitoreoSC — Android (Fase 0)", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Listo para enlazar libmonitoreo_engine.so (Oboe + Opus) cuando se instale el Android SDK/NDK.",
-            fontSize = 14.sp,
-            color = Color(0xFF9AA3B2),
-        )
-        Spacer(Modifier.height(20.dp))
-        Button(onClick = {
-            if (lockActive) {
-                lock.release()
-                lockActive = false
-            } else {
-                lock.acquire()
-                lockActive = true
-            }
-        }) {
-            Text(if (lockActive) "Liberar WiFi baja latencia" else "Activar WiFi baja latencia")
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readInvitation(intent)
+    }
+
+    override fun onDestroy() {
+        // Con música sonando, el servicio sigue y necesita el WiFi.
+        if (MusicianRuntime.session.ui.value.status == LinkStatus.Idle) wifi.stop()
+        super.onDestroy()
+    }
+
+    private fun readInvitation(intent: Intent?) {
+        intent?.data?.toString()?.let { MusicianSession.parseAddress(it) }?.let { MusicianRuntime.invitation.value = it }
+    }
+
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

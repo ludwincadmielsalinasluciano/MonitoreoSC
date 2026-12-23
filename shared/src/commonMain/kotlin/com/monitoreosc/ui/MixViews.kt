@@ -1,0 +1,235 @@
+package com.monitoreosc.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.monitoreosc.model.ChannelView
+import com.monitoreosc.model.MasterSettings
+import com.monitoreosc.model.MixEdit
+import com.monitoreosc.model.MixSettings
+import com.monitoreosc.model.STRIP_PRESETS
+import com.monitoreosc.model.SendSettings
+import com.monitoreosc.model.StripSettings
+
+/** Lista de canales con sus faders. La usan el músico y el técnico en modo espejo. */
+@Composable
+fun MixerList(
+    channels: List<ChannelView>, groupNames: List<String>, mix: MixSettings, meters: () -> FloatArray,
+    canMoveLocked: Boolean, onEdit: (MixEdit) -> Unit, modifier: Modifier = Modifier,
+) {
+    var filter by remember { mutableIntStateOf(0) }
+    var open by remember { mutableStateOf<Int?>(null) }
+    val groups = channels.map { it.group }.filter { it > 0 }.distinct().sorted()
+    if (filter != 0 && filter !in groups) filter = 0
+    val shown = if (filter == 0) channels else channels.filter { it.group == filter }
+    val soloed = mix.sends.withIndex().any { (i, s) -> s.solo && channels.any { it.index == i } }
+
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (groups.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Choice("Todos", filter == 0) { filter = 0 }
+                groups.forEach { g -> Choice(groupName(groupNames, g), filter == g, Msc.group(g)) { filter = g } }
+            }
+        }
+        if (filter > 0) {
+            val g = mix.groups[filter - 1]
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Todo el grupo", Modifier.width(112.dp), fontSize = 14.sp, color = Msc.muted)
+                LevelFader(g.level, { onEdit(MixEdit(MixEdit.GROUP, filter - 1, level = it)) }, "Volumen del grupo", Modifier.weight(1f), Msc.group(filter), g.mute)
+                StateKey("M", g.mute, Msc.mute, "Silenciar el grupo") { onEdit(MixEdit(MixEdit.GROUP, filter - 1, mute = it)) }
+            }
+        }
+        if (channels.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Hint("El técnico todavía no abrió los canales.") }
+        } else {
+            LazyVerticalGrid(
+                GridCells.Adaptive(330.dp), Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(shown, key = { it.index }) { ch ->
+                    ChannelRow(ch, mix.sends[ch.index], soloed, canMoveLocked, { meters().getOrElse(ch.index) { 0f } }, { open = ch.index }, onEdit)
+                }
+            }
+        }
+    }
+    open?.let { index ->
+        val ch = channels.firstOrNull { it.index == index }
+        if (ch == null) open = null
+        else ChannelDialog(ch, mix.sends[index], ch.locked && !canMoveLocked, onEdit) { open = null }
+    }
+}
+
+fun groupName(names: List<String>, group: Int): String = names.getOrNull(group - 1)?.ifBlank { null } ?: "Grupo $group"
+
+@Composable
+private fun ChannelRow(
+    ch: ChannelView, send: SendSettings, soloed: Boolean, canMoveLocked: Boolean,
+    meter: () -> Float, onOpen: () -> Unit, onEdit: (MixEdit) -> Unit,
+) {
+    val enabled = !ch.locked || canMoveLocked
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.width(112.dp).heightIn(min = 44.dp).clickable(role = Role.Button, onClickLabel = "Ajustar sonido", onClick = onOpen),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(Modifier.size(width = 4.dp, height = 30.dp).background(Msc.group(ch.group), RoundedCornerShape(2.dp)))
+            if (ch.icon.isNotEmpty()) Text(ch.icon, fontSize = 14.sp)
+            Column {
+                Text(ch.name, fontSize = 13.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, color = Msc.text)
+                val note = listOfNotNull("Fijo".takeIf { ch.locked }, "Estéreo".takeIf { ch.stereo }, "Mi sonido".takeIf { send.strip != null }).joinToString(" · ")
+                if (note.isNotEmpty()) Text(note, fontSize = 11.sp, lineHeight = 13.sp, color = Msc.muted, maxLines = 1)
+            }
+        }
+        LevelFader(
+            send.level, { onEdit(MixEdit.level(ch.index, it)) }, "Volumen de ${ch.name}", Modifier.weight(1f),
+            Msc.group(ch.group).takeIf { ch.group > 0 } ?: Msc.touch, send.mute || (soloed && !send.solo), enabled, meter,
+        )
+        StateKey("M", send.mute, Msc.mute, "Silenciar ${ch.name}", enabled) { onEdit(MixEdit.mute(ch.index, it)) }
+        StateKey("S", send.solo, Msc.solo, "Escuchar solo ${ch.name}", enabled) { onEdit(MixEdit.solo(ch.index, it)) }
+    }
+}
+
+@Composable
+private fun ChannelDialog(ch: ChannelView, send: SendSettings, readOnly: Boolean, onEdit: (MixEdit) -> Unit, onClose: () -> Unit) {
+    SheetDialog(ch.name, onClose) {
+        if (readOnly) Hint("El técnico fijó este canal. Puedes verlo, pero no moverlo.")
+        Parameter(if (ch.stereo) "Balance" else "Posición", send.pan, -1f..1f, ::panText, enabled = !readOnly) {
+            onEdit(MixEdit.pan(ch.index, if (it in -0.04f..0.04f) 0f else it))
+        }
+        SwitchRow(
+            "Usar mi propio sonido", send.strip != null, enabled = !readOnly,
+            hint = "Ecualizador, compresor y puerta solo para ti. Apagado, oyes el sonido del técnico.",
+        ) { onEdit(MixEdit.strip(ch.index, if (it) STRIP_PRESETS[0].settings else null)) }
+        send.strip?.let { strip -> StripEditor(strip, !readOnly) { onEdit(MixEdit.strip(ch.index, it)) } }
+    }
+}
+
+@Composable
+fun SheetDialog(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.padding(16.dp).widthIn(max = 520.dp).fillMaxWidth().background(Msc.panel, RoundedCornerShape(14.dp)).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Title(title, Modifier.weight(1f))
+                QuietButton("Listo", onClose)
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
+        }
+    }
+}
+
+/** Presets primero; los controles finos quedan debajo para quien los quiera. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StripEditor(strip: StripSettings, enabled: Boolean = true, onChange: (StripSettings) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            STRIP_PRESETS.forEach { p -> Choice(p.name, p.settings == strip) { if (enabled) onChange(p.settings) } }
+        }
+        Section("Ecualizador")
+        Parameter("Graves", strip.lowGainDb, -18f..18f, ::db, enabled = enabled) { onChange(strip.copy(lowGainDb = zero(it))) }
+        Parameter("Medios bajos", strip.lowMidGainDb, -18f..18f, ::db, enabled = enabled) { onChange(strip.copy(lowMidGainDb = zero(it))) }
+        Frequency("Frecuencia de medios bajos", strip.lowMidHz, 100f, 2000f, enabled) { onChange(strip.copy(lowMidHz = it)) }
+        Parameter("Medios altos", strip.highMidGainDb, -18f..18f, ::db, enabled = enabled) { onChange(strip.copy(highMidGainDb = zero(it))) }
+        Frequency("Frecuencia de medios altos", strip.highMidHz, 500f, 10000f, enabled) { onChange(strip.copy(highMidHz = it)) }
+        Parameter("Agudos", strip.highGainDb, -18f..18f, ::db, enabled = enabled) { onChange(strip.copy(highGainDb = zero(it))) }
+        SwitchRow("Cortar graves inútiles", strip.hpfOn, enabled = enabled) { onChange(strip.copy(hpfOn = it)) }
+        if (strip.hpfOn) Frequency("Cortar por debajo de", strip.hpfHz, 20f, 600f, enabled) { onChange(strip.copy(hpfHz = it)) }
+        Section("Compresor")
+        SwitchRow("Emparejar el volumen", strip.compOn, enabled = enabled) { onChange(strip.copy(compOn = it)) }
+        if (strip.compOn) {
+            Parameter("Umbral", strip.compThresholdDb, -60f..0f, ::db, enabled = enabled) { onChange(strip.copy(compThresholdDb = it)) }
+            Parameter("Cantidad", strip.compRatio, 1f..20f, { "${(it * 10).toInt() / 10f}:1" }, enabled = enabled) { onChange(strip.copy(compRatio = it)) }
+            Parameter("Ataque", strip.compAttackMs, 0.5f..100f, ::ms, enabled = enabled) { onChange(strip.copy(compAttackMs = it)) }
+            Parameter("Recuperación", strip.compReleaseMs, 20f..1000f, ::ms, enabled = enabled) { onChange(strip.copy(compReleaseMs = it)) }
+            Parameter("Compensar volumen", strip.compMakeupDb, 0f..18f, ::db, enabled = enabled) { onChange(strip.copy(compMakeupDb = it)) }
+        }
+        Section("Puerta de ruido")
+        SwitchRow("Callar cuando nadie toca", strip.gateOn, enabled = enabled) { onChange(strip.copy(gateOn = it)) }
+        if (strip.gateOn) {
+            Parameter("Se abre a partir de", strip.gateThresholdDb, -80f..0f, ::db, enabled = enabled) { onChange(strip.copy(gateThresholdDb = it)) }
+            Parameter("Tarda en cerrar", strip.gateReleaseMs, 10f..1000f, ::ms, enabled = enabled) { onChange(strip.copy(gateReleaseMs = it)) }
+        }
+    }
+}
+
+private fun zero(v: Float) = if (v in -0.4f..0.4f) 0f else v
+
+@Composable
+private fun Section(text: String) = Text(text, Modifier.padding(top = 6.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Msc.text)
+
+/** El oído percibe las frecuencias por octavas, así que el control también. */
+@Composable
+private fun Frequency(label: String, value: Float, min: Float, max: Float, enabled: Boolean, onChange: (Float) -> Unit) {
+    val span = kotlin.math.ln(max / min)
+    Parameter(label, kotlin.math.ln(value / min) / span, 0f..1f, { hz(min * kotlin.math.exp(it * span)) }, enabled = enabled) {
+        onChange(min * kotlin.math.exp(it * span))
+    }
+}
+
+/** Volumen general, tono y protección de oído de una mezcla. */
+@Composable
+fun MasterEditor(m: MasterSettings, onChange: (MasterSettings) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SwitchRow("Mejorar el sonido", m.enhance, hint = "Un toque de brillo, cuerpo y amplitud estéreo.") { onChange(m.copy(enhance = it)) }
+        SwitchRow("Emparejar toda la mezcla", m.comp, hint = "Compresor suave: nada se dispara de golpe.") { onChange(m.copy(comp = it)) }
+        Parameter("Graves", m.lowDb, -12f..12f, ::db) { onChange(m.copy(lowDb = zero(it))) }
+        Parameter("Medios", m.midDb, -12f..12f, ::db) { onChange(m.copy(midDb = zero(it))) }
+        Parameter("Agudos", m.highDb, -12f..12f, ::db) { onChange(m.copy(highDb = zero(it))) }
+        Parameter("Reverberación", m.reverb, 0f..1f, ::percent) { onChange(m.copy(reverb = it)) }
+        Parameter("Eco", m.delay, 0f..1f, ::percent) { onChange(m.copy(delay = it)) }
+        Parameter("Protección de oído: nunca pasa de", m.limiterDb, -24f..-1f, ::db) { onChange(m.copy(limiterDb = it)) }
+    }
+}
+
+/**
+ * Volumen general. "Quitar solo" vive aquí y no sobre la lista: si apareciera arriba, los canales
+ * se moverían de lugar justo cuando el músico va a tocar otro.
+ */
+@Composable
+fun MasterFader(mix: MixSettings, meter: () -> Float, modifier: Modifier = Modifier, onEdit: (MixEdit) -> Unit) {
+    val m = mix.master
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Todo", Modifier.width(112.dp).padding(start = 10.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Msc.text)
+        LevelFader(m.level, { onEdit(MixEdit.master(m.copy(level = it))) }, "Volumen general", Modifier.weight(1f), Msc.text, m.level <= 0f, meter = meter)
+        if (mix.sends.any { it.solo }) QuietButton("Quitar solo", { onEdit(MixEdit(MixEdit.CLEAR_SOLO)) })
+    }
+}

@@ -27,6 +27,7 @@ rootProject.name = "MonitoreoSC"
 include(":shared")
 include(":desktopApp")
 
+// Activación condicional de Android: la app de Windows se compila aunque no haya SDK.
 val localPropsFile = file("local.properties")
 val localProps = Properties().apply {
     if (localPropsFile.isFile) localPropsFile.inputStream().use { load(it) }
@@ -41,3 +42,6 @@ if (hasAndroidSdk) {
 } else {
     println("[MonitoreoSC] Android SDK no detectado -> Modo Windows Desktop activo (:shared, :desktopApp).")
 }
+
+// :shared consulta esta bandera para añadir (o no) su destino Android.
+gradle.extra["monitoreo.hasAndroidSdk"] = hasAndroidSdk

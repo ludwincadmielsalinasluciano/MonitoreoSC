@@ -6,14 +6,7 @@
 #endif
 #include <windows.h>
 
-#define MA_NO_ENCODING
-#define MA_NO_GENERATION
-#define MA_NO_ENGINE
-#define MA_NO_NODE_GRAPH
-#define MA_NO_RESOURCE_MANAGER
-#define MA_ENABLE_ONLY_SPECIFIC_BACKENDS
-#define MA_ENABLE_WASAPI
-#include "../../third_party/miniaudio.h"
+#include "../../third_party/miniaudio_config.h"
 
 #include <algorithm>
 #include <atomic>
@@ -122,7 +115,7 @@ public:
             LOGI("WASAPI salida con %d canales no disponible; cayendo a Estéreo", wantedChannels);
             r = tryInit(false, 2);
         }
-        if (r != MA_SUCCESS && useExplicitId) {
+        if (r != MA_SUCCESS && useExplicitId && !cfg.strictDevice) {
             LOGI("Dispositivo de salida no disponible; usando predeterminado de Windows");
             useExplicitId = false;
             r = tryInit(false, 2);
@@ -193,7 +186,7 @@ public:
             LOGI("WASAPI captura con %d canales falló; probando canales nativos", wantedChannels);
             r = tryInit(false, 0);
         }
-        if (r != MA_SUCCESS && useExplicitId) {
+        if (r != MA_SUCCESS && useExplicitId && !cfg.strictDevice) {
             LOGI("Dispositivo de captura no disponible; usando predeterminado de Windows");
             useExplicitId = false;
             r = tryInit(false, 0);

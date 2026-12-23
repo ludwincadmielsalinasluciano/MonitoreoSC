@@ -1,0 +1,182 @@
+package com.monitoreosc.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.monitoreosc.model.ChannelView
+import com.monitoreosc.model.MAX_CHANNELS
+import com.monitoreosc.model.MAX_MUSICIANS
+import com.monitoreosc.model.MixEdit
+import com.monitoreosc.server.CableKind
+import com.monitoreosc.server.HubState
+import com.monitoreosc.server.MonitorHub
+import com.monitoreosc.server.MusicianLink
+import com.monitoreosc.server.MusicianProfile
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+private data class Live(val online: Boolean, val link: MusicianLink)
+
+@Composable
+fun BandScreen(state: HubState) {
+    val server = LocalServer.current
+    val meters = rememberMeters(48) { server.engine.meters() }
+    var selected by remember { mutableStateOf<String?>(null) }
+    var newName by remember { mutableStateOf("") }
+    val live by produceState(emptyMap<String, Live>(), server) {
+        while (true) {
+            val s = server.hub.state.value
+            value = s.seats.withIndex().mapNotNull { (slot, id) -> id?.let { it to Live(server.hub.isOnline(it), server.engine.link(slot)) } }.toMap()
+            delay(500)
+        }
+    }
+    // Primero los que están, después los que ya tienen mezcla guardada.
+    val people = state.show.musicians.sortedWith(compareBy({ live[it.id]?.online != true }, { it.cablePair == 0 }, { it.name.lowercase() }))
+    val person = people.firstOrNull { it.id == selected } ?: people.firstOrNull()
+
+    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        Column(Modifier.width(330.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (people.isEmpty()) item {
+                    Hint("Aquí verás a cada músico cuando entre con el código QR. También puedes crear su mezcla antes de que llegue: escribe su nombre abajo.")
+                }
+                items(people, key = { it.id }) { m -> PersonRow(m, live[m.id], state, person?.id == m.id, { meters.value[MAX_CHANNELS + it] }) { selected = m.id } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Field("Preparar a un músico", newName, Modifier.weight(1f), "Nombre") { newName = it }
+                QuietButton("Crear", { selected = server.hub.addMusician(newName); newName = "" }, enabled = newName.isNotBlank())
+            }
+        }
+        if (person != null) key(person.id) { PersonMix(state, person, live[person.id], { meters.value }, Modifier.weight(1f)) }
+    }
+}
+
+@Composable
+private fun PersonRow(m: MusicianProfile, live: Live?, state: HubState, selected: Boolean, output: (Int) -> Float, onSelect: () -> Unit) {
+    val slot = state.seatOf(m.id)
+    val online = live?.online == true
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).background(if (selected) Msc.raised else Msc.panel, RoundedCornerShape(8.dp))
+            .selectable(selected, role = Role.Tab, onClick = onSelect).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Dot(if (!online) Msc.line else if (live.link.connected && live.link.lossPercent > 0.5) Msc.solo else Msc.signal)
+        Column(Modifier.weight(1f)) {
+            Text(m.name, fontSize = 15.sp, color = if (online || m.cablePair > 0) Msc.text else Msc.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Hint(
+                when {
+                    m.cablePair > 0 -> "Cable: salidas ${m.cablePair * 2 - 1} y ${m.cablePair * 2}" + if (online) " · con control" else ""
+                    online && live.link.connected -> String.format(Locale.US, "%.0f ms · %d cortes", live.link.totalLatencyMs, live.link.dropouts)
+                    online -> "Solo control"
+                    m.id.startsWith(MonitorHub.RESERVED) -> "Preparado, aún no entra"
+                    else -> "Desconectado"
+                },
+            )
+        }
+        if (slot >= 0) MeterBar({ output(slot) }, Modifier.width(64.dp).height(6.dp))
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonMix(state: HubState, m: MusicianProfile, live: Live?, meters: () -> FloatArray, modifier: Modifier) {
+    val server = LocalServer.current
+    var tab by remember { mutableStateOf(0) }
+    val channels = state.visibleChannels().filter { !state.show.channels[it].hidden }.map {
+        val c = state.show.channels[it]
+        ChannelView(it, state.channelName(it), c.icon, c.stereo, c.group, c.locked)
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Title(m.name, Modifier.weight(1f))
+            Choice("Su mezcla", tab == 0) { tab = 0 }
+            Choice("Su sonido", tab == 1) { tab = 1 }
+            Choice("Conexión", tab == 2) { tab = 2 }
+        }
+        Box(Modifier.weight(1f)) {
+            when (tab) {
+                0 -> MixerList(channels, state.show.groupNames, m.mix, meters, true, { server.hub.editMix(m.id, it) }, Modifier.fillMaxSize())
+                1 -> Column(Modifier.verticalScroll(rememberScrollState())) { Panel(Modifier.fillMaxWidth()) { MasterEditor(m.mix.master) { server.hub.editMix(m.id, MixEdit.master(it)) } } }
+                else -> Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) { PersonLink(state, m, live) }
+            }
+        }
+        val slot = state.seatOf(m.id)
+        MasterFader(m.mix, { if (slot >= 0) meters()[MAX_CHANNELS + slot] else 0f }, Modifier.background(Msc.panel, RoundedCornerShape(10.dp)).padding(10.dp)) { server.hub.editMix(m.id, it) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PersonLink(state: HubState, m: MusicianProfile, live: Live?) {
+    val server = LocalServer.current
+    val link = live?.link
+    if (link?.connected == true) {
+        Panel(Modifier.fillMaxWidth(), "Su red") {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Reading("Retraso estimado", ms1(link.totalLatencyMs))
+                Reading("Salida del equipo", ms1(link.outputLatencyMs), color = if (link.outputLatencyMs > 35) Msc.solo else Msc.text)
+                Reading("Colchón", ms1(link.bufferMs))
+                Reading("Variación", ms1(link.jitterMs))
+                Reading("Cortes", "${link.dropouts}", color = if (link.dropouts > 3) Msc.mute else Msc.text)
+                Reading("Pérdida", String.format(Locale.US, "%.2f %%", link.lossPercent))
+                Reading("Rescatados", "${link.framesRecovered}")
+            }
+            Hint(server.engine.address(state.seatOf(m.id)))
+            if (link.outputLatencyMs > 35) Hint("El retraso lo pone su teléfono, no la red. Le conviene otro equipo o audífonos por cable a la interfaz.", color = Msc.solo)
+        }
+    }
+    Panel(Modifier.fillMaxWidth(), "Salida por cable") {
+        Picker(
+            "Dónde escucha", (0..8).toList(), m.cablePair,
+            { p -> if (p == 0) "Por la red, en su teléfono" else "Salidas ${p * 2 - 1} y ${p * 2}" + (state.show.musicians.firstOrNull { it.cablePair == p && it.id != m.id }?.let { " (ahora ${it.name})" } ?: "") },
+            Modifier.fillMaxWidth(),
+        ) { server.hub.setCablePair(m.id, it) }
+        if (m.cablePair > 0 && state.settings.cable == CableKind.None) Hint("Falta elegir el equipo de salida en Salidas y calidad.", color = Msc.solo)
+    }
+    Panel(Modifier.fillMaxWidth(), "Este músico") {
+        BoundField("Nombre", m.name, m.id, Modifier.fillMaxWidth()) { if (it.isNotBlank()) server.hub.renameMusician(m.id, it) }
+        val others = state.show.musicians.filter { it.id != m.id }
+        if (others.isNotEmpty()) Picker("Copiar la mezcla de", others, null, { it.name }, Modifier.fillMaxWidth()) { server.hub.copyMix(it.id, m.id) }
+        var sure by remember { mutableStateOf(false) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.seatOf(m.id) >= 0 && m.cablePair == 0) QuietButton("Desconectar", { server.hub.kick(m.id) })
+            if (sure) {
+                MainButton("Sí, borrar su mezcla", { server.hub.removeMusician(m.id) }, danger = true)
+                QuietButton("Cancelar", { sure = false })
+            } else QuietButton("Borrar músico…", { sure = true })
+        }
+        Hint("Caben $MAX_MUSICIANS músicos a la vez. Los desconectados conservan su mezcla.")
+    }
+}
+
+private fun ms1(v: Double) = String.format(Locale.US, "%.1f ms", v)

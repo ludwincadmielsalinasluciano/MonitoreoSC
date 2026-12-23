@@ -64,6 +64,10 @@ if ($RunTests) {
     & (Join-Path $buildDir "engine_tests.exe")
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    Write-Output "`n=== Ejecutando server_tests.exe ==="
+    & (Join-Path $buildDir "server_tests.exe")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     Write-Output "`n=== Ejecutando phase0_wifi_probe.exe --selftest ==="
     & (Join-Path $buildDir "phase0_wifi_probe.exe") --selftest
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

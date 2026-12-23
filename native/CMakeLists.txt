@@ -21,6 +21,16 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(opus)
 
+if (WIN32)
+    # SDK oficial de Steinberg bajo GPLv3 (D-002). Solo se usan las cabeceras; no trae CMake.
+    FetchContent_Declare(
+            asiosdk
+            GIT_REPOSITORY https://github.com/audiosdk/asio.git
+            GIT_TAG 496a0765b8bb9c26f764f22f9a9712a937177db2
+    )
+    FetchContent_MakeAvailable(asiosdk)
+endif ()
+
 set(ENGINE_CORE_SOURCES
         third_party/miniaudio_impl.c
         core/ClockFollower.cpp
@@ -28,9 +38,22 @@ set(ENGINE_CORE_SOURCES
         core/MonitorMixer.cpp
         core/OpusCodec.cpp
         core/JitterBuffer.cpp
+        core/MixEncoder.cpp
+        core/PlayoutBuffer.cpp
+        net/UdpSocket.cpp
+        client/MonitorClient.cpp
         MonitorEngine.cpp)
 
-set(WIN32_AUDIO_LIBS ole32 oleaut32 avrt mmdevapi user32)
+# El servidor solo existe en Windows.
+set(SERVER_SOURCES
+        platform/windows/AsioDevice.cpp
+        server/AudioSource.cpp
+        server/CableOutput.cpp
+        server/MonitorServer.cpp
+        server/Recorder.cpp
+        server/WorkerPool.cpp)
+
+set(WIN32_AUDIO_LIBS ole32 oleaut32 avrt mmdevapi user32 advapi32 ws2_32 qwave uuid)
 
 option(MONITOREO_BUILD_TOOLS "Compilar pruebas nativas y herramientas CLI de Fase 0" OFF)
 
@@ -40,6 +63,7 @@ if (ANDROID)
     add_library(monitoreo_engine SHARED
             platform/android/OboeBackend.cpp
             jni/monitoreo_bridge.cpp
+            jni/client_bridge.cpp
             ${ENGINE_CORE_SOURCES})
 
     target_include_directories(monitoreo_engine PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -53,11 +77,15 @@ elseif (WIN32)
     add_library(monitoreo_engine SHARED
             platform/windows/WasapiBackend.cpp
             jni/monitoreo_bridge.cpp
+            jni/client_bridge.cpp
+            jni/server_bridge.cpp
+            ${SERVER_SOURCES}
             ${ENGINE_CORE_SOURCES})
 
     set_target_properties(monitoreo_engine PROPERTIES PREFIX "")
     target_include_directories(monitoreo_engine PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
+            ${asiosdk_SOURCE_DIR}/common
             ${JNI_INCLUDE_DIRS})
     target_compile_features(monitoreo_engine PRIVATE cxx_std_17)
     target_compile_options(monitoreo_engine PRIVATE -O2 -fno-exceptions)
@@ -67,20 +95,38 @@ elseif (WIN32)
     endif ()
 
     if (MONITOREO_BUILD_TOOLS)
-        # Suite de pruebas unitarias nativas C++17
+        # Pruebas unitarias del núcleo (sin dispositivos ni red)
         add_executable(engine_tests
                 tests/engine_tests.cpp
                 core/ClockFollower.cpp
                 core/Dsp.cpp
                 core/MonitorMixer.cpp
                 core/OpusCodec.cpp
-                core/JitterBuffer.cpp)
+                core/JitterBuffer.cpp
+                core/MixEncoder.cpp
+                core/PlayoutBuffer.cpp)
         target_include_directories(engine_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         target_compile_features(engine_tests PRIVATE cxx_std_17)
         target_compile_options(engine_tests PRIVATE -O2 -fno-exceptions)
         target_link_libraries(engine_tests PRIVATE opus)
         if (MINGW)
             target_link_options(engine_tests PRIVATE -static)
+        endif ()
+
+        # Servidor real + receptor por UDP en el mismo equipo
+        add_executable(server_tests
+                tests/server_tests.cpp
+                platform/windows/WasapiBackend.cpp
+                ${SERVER_SOURCES}
+                ${ENGINE_CORE_SOURCES})
+        target_include_directories(server_tests PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}
+                ${asiosdk_SOURCE_DIR}/common)
+        target_compile_features(server_tests PRIVATE cxx_std_17)
+        target_compile_options(server_tests PRIVATE -O2 -fno-exceptions)
+        target_link_libraries(server_tests PRIVATE opus ${WIN32_AUDIO_LIBS})
+        if (MINGW)
+            target_link_options(server_tests PRIVATE -static)
         endif ()
 
         # Fase 0.4 — Benchmark autonomo para PC vieja (sin DLLs externas)

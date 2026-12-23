@@ -1,8 +1,23 @@
 ﻿# MonitoreoSC: plan para evaluar y empezar
 
-> **Estado del repo (2026-12-22):** Inicializado como **MonitoreoSC** (com.monitoreosc) bajo licencia **GNU GPLv3** con esqueleto KMP + C++17/Opus y herramientas de Fase 0.
+Fecha del plan: 2026-12-22. Los apartados 1 a 9 son la propuesta original.
 
-Fecha: 2026-12-22. Estado: propuesta, sin código todavía.
+## Avance (2026-12-22, versión 0.9.0)
+
+Las fases 1 a 4 están construidas, y también parte de la 5. **Ninguna está "lista" según el criterio de este plan**, porque todas exigen ensayos con equipo real. Se construyó antes de aprobar la Fase 0 a petición del dueño del proyecto, así que el riesgo del apartado 2 sigue abierto.
+
+| Fase | Construido | Falta |
+|---|---|---|
+| 0 | Herramientas de medición | Las cuatro pruebas físicas |
+| 1 | Todo | 60 minutos con 4 teléfonos |
+| 2 | Todo. ASIO comprobado solo con ASIO4ALL | Ensayo con consola real |
+| 3 | Todo | Repetir 16 × 4 en una PC vieja |
+| 4 | 16 músicos, colchón completo, métricas, análisis de WiFi y lista de preparación | 2 horas con 8 teléfonos. Nada específico para dos routers |
+| 5 | Modo cable, grabación por canales, receptor para Windows y página de control para iPhone | Envío a DAW, OBS o vMix; copia en la nube propia; audio en iPhone, iPad y Mac |
+
+Sobre la nube: si la carpeta Documentos está en OneDrive, los tableros ya se copian ahí.
+
+Las mediciones están en [docs/DECISIONS.md](docs/DECISIONS.md) (M-001).
 
 ## 1. Qué es
 

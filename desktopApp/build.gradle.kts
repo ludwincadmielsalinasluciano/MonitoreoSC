@@ -27,6 +27,20 @@ kotlin {
     }
 }
 
+// La app de Android viaja dentro del programa: los músicos la bajan de la PC con el código QR.
+val embeddedResources = layout.buildDirectory.dir("recursos")
+val copyAndroidApp = tasks.register<Copy>("copyAndroidApp") {
+    if (gradle.extra["monitoreo.hasAndroidSdk"] as Boolean) {
+        dependsOn(":app:assembleRelease")
+        from(rootProject.file("app/build/outputs/apk/release")) {
+            include("*.apk")
+            rename { "MonitoreoSC.apk" }
+        }
+    }
+    into(embeddedResources.map { it.dir("common") })
+}
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(copyAndroidApp) }
+
 compose.desktop {
     application {
         mainClass = "com.monitoreosc.desktop.MainKt"
@@ -35,10 +49,11 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "MonitoreoSC"
-            packageVersion = "0.1.0"
-            description = "Monitoreo personal in-ear de baja latencia — Evaluacion Fase 0"
+            packageVersion = "0.9.0"
+            description = "Monitoreo personal in-ear de baja latencia"
             vendor = "MonitoreoSC"
-            modules("java.instrument", "java.management", "jdk.management", "jdk.unsupported")
+            appResourcesRootDir.set(embeddedResources)
+            modules("java.instrument", "java.management", "java.prefs", "jdk.httpserver", "jdk.management", "jdk.unsupported")
 
             windows {
                 menuGroup = "MonitoreoSC"

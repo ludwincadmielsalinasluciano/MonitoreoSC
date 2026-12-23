@@ -5,9 +5,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,16 +20,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,88 +58,56 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private val BgDeep = Color(0xFF101215)
-private val PanelBg = Color(0xFF191C21)
-private val PanelBorder = Color(0xFF2A2F38)
-private val AccentGreen = Color(0xFF2ECC71)
-private val AccentAmber = Color(0xFFF39C12)
-private val AccentRed = Color(0xFFE74C3C)
-private val AccentCyan = Color(0xFF26C6DA)
-private val TextMuted = Color(0xFF9AA3B2)
+private val PanelBg = Msc.panel
+private val PanelBorder = Msc.line
+private val AccentGreen = Msc.signal
+private val AccentAmber = Msc.solo
+private val AccentRed = Msc.mute
+private val AccentCyan = Msc.touch
+private val TextMuted = Msc.muted
 
-private val MonitoreoColors = darkColorScheme(
-    primary = AccentGreen,
-    onPrimary = Color(0xFF0A140E),
-    background = BgDeep,
-    surface = PanelBg,
-    onBackground = Color(0xFFECEFF4),
-    onSurface = Color(0xFFECEFF4),
-    error = AccentRed,
-)
-
+/** Pruebas de la Fase 0: retraso de salida, calidad del WiFi y fuerza del procesador. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MonitoreoApp() {
-    MaterialTheme(colorScheme = MonitoreoColors) {
-        var selectedTab by remember { mutableIntStateOf(0) }
-        val nativeOk = remember { NativeEngine.isAvailable() }
-
-        Surface(modifier = Modifier.fillMaxSize(), color = BgDeep) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                HeaderBar(nativeOk = nativeOk, selectedTab = selectedTab, onSelect = { selectedTab = it })
-                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(16.dp)) {
-                    when (selectedTab) {
-                        0 -> AudioLatencyTab(nativeOk)
-                        1 -> WifiProbeTab()
-                        else -> CpuBenchTab(nativeOk)
-                    }
-                }
+fun DiagnosticsScreen(modifier: Modifier = Modifier) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val nativeOk = remember { NativeEngine.isAvailable() }
+    Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Choice("0.1 Retraso de audio", selectedTab == 0) { selectedTab = 0 }
+            Choice("0.2 Red WiFi", selectedTab == 1) { selectedTab = 1 }
+            Choice("0.4 Procesador", selectedTab == 2) { selectedTab = 2 }
+        }
+        if (!nativeOk) Hint("El motor nativo no está disponible.", color = Msc.mute)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (selectedTab) {
+                0 -> AudioLatencyTab(nativeOk)
+                1 -> WifiProbeTab()
+                else -> CpuBenchTab(nativeOk)
             }
         }
     }
 }
 
+/** Dos columnas en la PC y una sola, desplazable, en el teléfono. */
 @Composable
-private fun HeaderBar(nativeOk: Boolean, selectedTab: Int, onSelect: (Int) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF0B0D10))
-            .border(1.dp, PanelBorder)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column {
-            Text("MonitoreoSC", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text(
-                if (nativeOk) "Centro de Evaluación Fase 0 · Motor nativo listo" else "Motor nativo no disponible",
-                fontSize = 12.sp,
-                color = if (nativeOk) AccentGreen else AccentRed,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TabChip("0.1 Audio y Latencia", selectedTab == 0) { onSelect(0) }
-            TabChip("0.2 Red WiFi UDP", selectedTab == 1) { onSelect(1) }
-            TabChip("0.4 CPU + Opus", selectedTab == 2) { onSelect(2) }
+private fun TwoPane(first: @Composable ColumnScope.() -> Unit, second: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxWidth < 760.dp) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                second()
+                first()
+            }
+        } else {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp), content = first)
+                Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp), content = second)
+            }
         }
     }
 }
 
-@Composable
-private fun TabChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg = if (selected) AccentGreen else PanelBg
-    val fg = if (selected) Color(0xFF07130C) else Color(0xFFD8DEE9)
-    Box(
-        modifier = Modifier
-            .background(bg, RoundedCornerShape(8.dp))
-            .border(1.dp, if (selected) AccentGreen else PanelBorder, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-    ) {
-        Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg)
-    }
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AudioLatencyTab(nativeOk: Boolean) {
     var outputs by remember { mutableStateOf<List<AudioDevice>>(emptyList()) }
@@ -173,8 +145,7 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
         }
     }
 
-    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(modifier = Modifier.weight(1.1f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    TwoPane({
             PanelCard("Entradas / Captura (verificar canales USB reales)") {
                 if (inputs.isEmpty()) {
                     Text("No se detectaron entradas.", color = TextMuted, fontSize = 13.sp)
@@ -185,7 +156,7 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFF12151A), RoundedCornerShape(6.dp))
+                                    .background(Msc.raised, RoundedCornerShape(6.dp))
                                     .border(1.dp, PanelBorder, RoundedCornerShape(6.dp))
                                     .padding(10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -210,13 +181,13 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
             }
 
             PanelCard("Salidas disponibles (elige dónde medir 0.1)") {
-                LazyColumn(modifier = Modifier.weight(1f, fill = false).height(210.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyColumn(modifier = Modifier.height(210.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(outputs) { dev ->
                         val active = dev.id == selectedOutId
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (active) Color(0xFF183024) else Color(0xFF12151A), RoundedCornerShape(6.dp))
+                                .background(if (active) Color(0xFF24435A) else Msc.raised, RoundedCornerShape(6.dp))
                                 .border(1.dp, if (active) AccentGreen else PanelBorder, RoundedCornerShape(6.dp))
                                 .clickable { selectedOutId = dev.id }
                                 .padding(10.dp),
@@ -241,11 +212,9 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
                     }
                 }
             }
-        }
-
-        Column(modifier = Modifier.weight(0.9f).fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    }, {
             PanelCard("Medición en vivo — Criterio Fase 0.1 (≤ 20 ms)") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         enabled = nativeOk && !streamOpen,
                         onClick = {
@@ -310,10 +279,10 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
                 Spacer(Modifier.height(8.dp))
                 Text(statusMsg, fontSize = 12.sp, color = AccentCyan)
             }
-        }
-    }
+    })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WifiProbeTab() {
     val scope = rememberCoroutineScope()
@@ -330,8 +299,7 @@ private fun WifiProbeTab() {
         onDispose { probe.cancel() }
     }
 
-    Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    TwoPane({
             PanelCard("Configuración Prueba 0.2 (UDP 2.5 ms + copia N-1)") {
                 Text(
                     "IPs locales detectadas: ${if (localIps.isEmpty()) "ninguna" else localIps.joinToString(", ")}",
@@ -371,7 +339,7 @@ private fun WifiProbeTab() {
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         enabled = !stats.running,
                         onClick = {
@@ -422,9 +390,7 @@ private fun WifiProbeTab() {
                     ) { Text("Detener") }
                 }
             }
-        }
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    }, {
             PanelCard("Resultados en vivo — Meta: pérdida < 0.1 % y p99.9 ≤ 10 ms") {
                 Text(stats.statusText, fontSize = 13.sp, color = AccentCyan)
                 Spacer(Modifier.height(10.dp))
@@ -443,10 +409,10 @@ private fun WifiProbeTab() {
                     )
                 }
             }
-        }
-    }
+    })
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CpuBenchTab(nativeOk: Boolean) {
     val scope = rememberCoroutineScope()
@@ -480,7 +446,7 @@ private fun CpuBenchTab(nativeOk: Boolean) {
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PanelCard("Benchmark Fase 0.4 — Meta 16×4: < 50 % de 1 núcleo y 0 cortes > 2.667 ms") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     enabled = nativeOk && !running,
                     onClick = { runBench(listOf(16 to 4), 2500) },
@@ -509,7 +475,7 @@ private fun CpuBenchTab(nativeOk: Boolean) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFF12151A), RoundedCornerShape(6.dp))
+                                .background(Msc.raised, RoundedCornerShape(6.dp))
                                 .border(1.dp, PanelBorder, RoundedCornerShape(6.dp))
                                 .padding(10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,

@@ -49,3 +49,63 @@ Equipo: Windows x64, AMD Ryzen 7 7735HS (16 GB RAM), LLVM-MinGW `clang++ 23.1.7`
 | 32 × 16 | 3.3 % (max 0.29 ms) | 57.0 % (max 2.80 ms) | 309.9 % (max 17.06 ms) | 5 |
 
 **Veredicto en PC de desarrollo (0.4, `16 × 4` DSP compartido + Opus):** **APRUEBA** (`16.8 %` de 1 núcleo, `0` cortes). Falta repetir en una PC vieja real y observar también que `ChannelCompressor` usa `std::pow` por muestra (candidato claro a optimizar si una PC vieja se acerca al 50 %).
+
+## D-006 — Colchón que se ajusta por el peor momento (2026-12-22)
+- **Decisión:** el receptor usa `PlayoutBuffer`. Cada segundo mide cuánto bajó el colchón y busca que en el peor bache de los últimos 180 s sobre una trama (2.5 ms). Corrige cambiando la velocidad un 0.4 % como máximo.
+- **Motivo:** ese mismo ajuste absorbe la diferencia entre los relojes de la PC y del teléfono, sin saltos audibles.
+- **Si falta audio:** primero usa la copia `N-1`, después la ocultación de Opus y, si la red se corta, baja a silencio y vuelve con una entrada suave.
+
+## D-007 — Control por HTTP y audio por UDP (2026-12-22)
+- **Decisión:** la mezcla se controla con peticiones JSON en el puerto 9942 y consulta larga para recibir cambios. El audio va aparte, por UDP 9940. La búsqueda de servidores usa UDP 9941.
+- **Motivo:** la app y la página web comparten el mismo control, y un iPhone puede usarlo sin instalar nada.
+- **Revisiones:** cada respuesta indica hasta qué cambio incluye. Así un fader no salta hacia atrás cuando llega un estado viejo.
+
+## D-008 — Seguridad en la red local (2026-12-22)
+- **Decisión:** ficha aleatoria de 64 bits por músico, PIN opcional con bloqueo tras 5 fallos por minuto, cuerpo máximo de 64 KB, sin CORS y rechazo de peticiones cuyo `Host` no sea una IP o `localhost`.
+- **Límite aceptado:** el tráfico no va cifrado. Un certificado propio haría que cada teléfono mostrara un aviso de sitio no seguro. Se pide usar una red con contraseña.
+
+## D-009 — ASIO con el SDK oficial (2026-12-22)
+- **Decisión:** usar el SDK de Steinberg bajo GPLv3, fijado a un commit concreto en `native/CMakeLists.txt`. Hace posible D-002.
+- **Motivo:** algunas interfaces muestran solo 2 canales por WASAPI (riesgo del apartado 8 del plan).
+- **Un driver ausente no se sustituye por otro:** da un error claro, para no mezclar desde el equipo equivocado sin saberlo.
+
+## D-010 — Modo cable (2026-12-22)
+- **Decisión:** cada par de salidas físicas puede llevar la mezcla de un músico, por WASAPI o por las salidas de la misma interfaz ASIO.
+- **Motivo:** es el plan B si el retraso de los teléfonos no baja de 20 ms. Con ASIO, entrada y salida comparten reloj.
+
+## D-011 — Android sin internet y en segundo plano (2026-12-22)
+- **Decisión:** la app se ata al WiFi aunque el router no tenga internet, y escucha desde un servicio de reproducción para seguir con la pantalla apagada.
+- **Motivo:** sin eso, Android puede mandar el tráfico por los datos móviles. **No se ha comprobado en un teléfono.**
+
+## D-012 — El programa reparte la app de Android (2026-12-22)
+- **Decisión:** el instalador de Windows incluye el APK y lo ofrece en la página que abre el código QR.
+- **Motivo:** un escenario suele no tener internet.
+- **Firma:** usa la clave de desarrollo de la PC si no hay otra en `local.properties`. No sirve para Google Play.
+
+## D-013 — Una sola copia abierta por carpeta (2026-12-22)
+- **Decisión:** el programa bloquea su carpeta de datos y avisa si ya hay otra copia abierta.
+- **Motivo:** dos copias se pisarían los tableros.
+
+## M-001 — Mediciones de la versión 0.9.0 (2026-12-22)
+Mismo equipo que M-000. Todo se midió **dentro de una sola PC**, sin WiFi, consola ni teléfonos.
+
+- **Pruebas:** 117 comprobaciones de C++ (82 del motor y 35 del servidor) y 35 pruebas de Kotlin, sin fallos.
+- **Retraso estimado del receptor de Windows:** 36.4 ms en total, de los que 20 ms son la salida de audio de Windows en modo compartido y 11.3 ms el colchón. Es una estimación del programa, no una medición con micrófono. **Está por encima de la meta de 30 ms.**
+- **16 canales × 16 músicos simulados, 8 s:** carga 15.2 %, peor bloque 0.91 ms de 2.5 ms disponibles, 0 cortes.
+- **Captura WASAPI real:** dos entradas estéreo a 400 bloques/s, sin desbordes durante 4 s cada una.
+- **Modo cable por WASAPI:** 1 par estéreo a 44.1 kHz, 0 cortes en 4 s y 37.5 ms de salida en modo compartido. Falta probarlo con ASIO y varias salidas.
+- **ASIO:** ASIO4ALL abre y entrega audio. Los drivers de UMC y Yamaha instalados dan un error claro porque el equipo no está conectado.
+- **Programa empaquetado, con la demostración sonando y nadie conectado:** 261 MB de memoria y 7.4 % de un núcleo. Se abrió desde la carpeta de compilación; el instalador se generó, pero no se ha ejecutado.
+- **Página web:** se probó en un navegador de escritorio con tamaño de teléfono. Volvió sola 5 s después de cerrar y abrir el servidor, con la mezcla intacta. Falta probarla en un iPhone.
+
+`phase0_cpu_bench.exe` (5 s por caso, un núcleo):
+
+| Canales × músicos | Solo mezcla | DSP compartido + Opus | Peor caso (DSP propio + Opus) | Cortes (compartido) |
+|---|---|---|---|---|
+| 8 × 4 | 0.3 % | 4.2 % (máx. 0.41 ms) | 9.6 % (máx. 0.43 ms) | 0 |
+| **16 × 4** | **0.2 %** | **6.0 % (máx. 0.32 ms)** | **16.7 % (máx. 0.66 ms)** | **0** |
+| 16 × 8 | 0.5 % | 8.9 % (máx. 1.40 ms) | 30.2 % (máx. 1.21 ms) | 0 |
+| 32 × 8 | 0.7 % | 10.9 % (máx. 0.61 ms) | 54.9 % (máx. 2.07 ms) | 0 |
+| 32 × 16 | 1.2 % | 17.2 % (máx. 1.09 ms) | 106.6 % (máx. 4.11 ms) | 0 |
+
+El caso 16 × 4 bajó de 16.8 % a 6.0 % respecto a M-000. Parte de la diferencia puede deberse a que M-000 usó la versión corta de la prueba (1.5 s por caso). El peor caso de 32 × 16 no cabe en un solo núcleo. El servidor reparte ese trabajo en hasta 4 hilos, pero solo si la PC tiene 4 núcleos lógicos o más.

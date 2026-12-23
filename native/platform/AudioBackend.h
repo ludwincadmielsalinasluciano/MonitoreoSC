@@ -55,6 +55,8 @@ struct BackendConfig {
     int32_t preferredSampleRate = 0;
     /** false = Shared (estable por defecto); true = intenta Exclusive con fallback a Shared. */
     bool exclusiveMode = false;
+    /** true = fallar si `deviceId` no está, en vez de usar otro dispositivo sin avisar. */
+    bool strictDevice = false;
 };
 
 struct BackendStreamMetrics {

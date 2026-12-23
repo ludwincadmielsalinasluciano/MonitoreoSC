@@ -34,3 +34,6 @@ captures/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# CMake de Android
+app/.cxx/

@@ -1,3 +1,6 @@
+import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.compose.multiplatform)
@@ -5,15 +8,21 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val hasAndroidSdk = gradle.extra["monitoreo.hasAndroidSdk"] as Boolean
+if (hasAndroidSdk) {
+    apply(plugin = "com.android.kotlin.multiplatform.library")
+}
+
 val nativeOutDir = layout.buildDirectory.dir("generated/nativeResources/windows-x64")
 
 val buildWindowsNative = tasks.register<Exec>("buildWindowsNative") {
     group = "build"
-    description = "Compila monitoreo_engine.dll (C++17 + WASAPI + Opus) para Windows x64"
+    description = "Compila monitoreo_engine.dll (C++17 + WASAPI + ASIO + Opus) para Windows x64"
     val scriptFile = rootProject.file("tools/build_windows_native.ps1")
-    inputs.dir(rootProject.file("native/core"))
-    inputs.dir(rootProject.file("native/platform"))
-    inputs.dir(rootProject.file("native/jni"))
+    for (dir in listOf("core", "net", "server", "client", "platform", "jni")) {
+        inputs.dir(rootProject.file("native/$dir"))
+    }
+    inputs.file(scriptFile)
     inputs.file(rootProject.file("native/MonitorEngine.h"))
     inputs.file(rootProject.file("native/MonitorEngine.cpp"))
     inputs.file(rootProject.file("native/CMakeLists.txt"))
@@ -34,7 +43,21 @@ kotlin {
     }
     jvm("desktop") {
         compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
+    if (hasAndroidSdk) {
+        targets.withType<KotlinMultiplatformAndroidLibraryTarget>().configureEach {
+            namespace = "com.monitoreosc.shared"
+            compileSdk {
+                version = release(37) {
+                    minorApiLevel = 2
+                }
+            }
+            minSdk = 26
+            compilerOptions {
+                jvmTarget.set(JvmTarget.JVM_17)
+            }
         }
     }
 
@@ -57,6 +80,7 @@ kotlin {
             dependencies {
                 implementation(libs.jb.compose.desktop.windows.x64)
                 implementation(libs.kotlinx.coroutines.swing)
+                implementation(libs.zxing.core)
             }
         }
         named("desktopTest") {
@@ -72,5 +96,12 @@ tasks.matching { it.name == "desktopProcessResources" }.configureEach {
 }
 
 tasks.withType<Test>().configureEach {
+    // Una JVM por clase: así ninguna prueba esconde que otra ya cargó la biblioteca nativa.
+    setForkEvery(1)
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    testLogging {
+        events("passed", "failed", "skipped")
+        showStandardStreams = true
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
 }

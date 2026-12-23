@@ -46,6 +46,9 @@ public:
     /** Ocultación de pérdidas nativa (PLC) cuando falta el paquete actual y su copia N-1. */
     int32_t decodeLostFrame(float *outPcm, int32_t frameSamples);
 
+    /** Olvida el audio anterior sin reservar memoria (apto para el hilo de audio). */
+    void resetDecoder();
+
     int32_t lookaheadSamples() const;
 
 private:

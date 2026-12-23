@@ -1,77 +1,110 @@
 # MonitoreoSC
 
-App multiplataforma (Windows + Android) de monitoreo personal in-ear de baja latencia pensada para funcionar con **PCs modestas, un router WiFi común de 5 GHz y teléfonos Android económicos con audífonos de cable**.
+Monitoreo personal in-ear para bandas e iglesias. Una PC con Windows recibe los canales de la consola y cada músico arma y escucha su propia mezcla en su teléfono Android, con audífonos de cable. Está pensada para **PCs modestas, un router común de 5 GHz y teléfonos económicos**.
 
-> **Estado actual:** Fase 0 — Evaluación técnica previa antes de construir la app completa.  
-> Consulta el plan completo en [PLAN.md](PLAN.md) y el registro de decisiones en [docs/DECISIONS.md](docs/DECISIONS.md).
+> **Estado: 0.9.0, sin probar todavía en un ensayo real.** El programa está completo y pasa sus pruebas automáticas en la PC de desarrollo. Faltan las pruebas con consola, teléfonos, router y PC vieja. La lista está en [Qué falta comprobar](#qué-falta-comprobar).
 
-## Estructura del repositorio
+## Qué hace
 
-| Carpeta | Propósito |
+**En la PC (técnico)**
+- Entrada desde una interfaz (WASAPI o ASIO, hasta 32 canales), archivos multipista (WAV, MP3, FLAC) o una banda de demostración para probar sin consola.
+- Nombres, iconos, pares estéreo, bloqueo y hasta 8 grupos de canales.
+- Paso alto, puerta, compresor y EQ por canal, con presets. Reverb y eco compartidos.
+- Vista de la banda: quién está conectado, su red y sus cortes. El técnico puede ajustar la mezcla de cualquier músico.
+- Tableros con hasta 20 versiones anteriores y guardado automático.
+- Grabación de cada canal por separado, para ensayar después sin consola.
+- Análisis de las redes WiFi vecinas y canal recomendado.
+- **Modo cable:** la mezcla sale por las salidas físicas de la interfaz y el teléfono solo la controla.
+
+**En el teléfono (músico)**
+- Entra escaneando un código QR, sin cuenta. PIN opcional.
+- Volumen, paneo, silencio y solo por canal; mezclas guardadas; EQ, reverb y eco propios.
+- Limitador siempre activo para proteger el oído.
+- Colchón automático: usa el mínimo retraso que su red permite y se reconecta solo.
+
+**iPhone y otros equipos:** la misma dirección abre una página web que controla la mezcla. No reproduce audio, así que se usa junto con el modo cable. Otra PC con Windows sí puede escuchar, desde **Escuchar aquí**.
+
+## Primer uso
+
+1. Instala y abre `MonitoreoSC-0.9.0.exe` en la PC. Conéctala al router por cable de red.
+2. En **Escenario** elige *Banda de demostración* y pulsa **Iniciar**. Si Windows pregunta por el firewall, permite las **redes privadas**.
+3. Con el teléfono en el WiFi de 5 GHz del mismo router, escanea el código QR y pulsa **Descargar la app**. Android pedirá permiso para instalar desde el navegador.
+4. Vuelve a escanear el código, pulsa **Abrir en la app** y conecta audífonos **de cable**. Bluetooth añade más de 100 ms.
+5. Cuando funcione, cambia la fuente a tu interfaz.
+
+Puertos: UDP 9940 (audio), UDP 9941 (búsqueda) y TCP 9942 (control y página web). Los tableros y las grabaciones se guardan en `Documentos\MonitoreoSC`.
+
+**Seguridad:** el control y el audio viajan sin cifrar por la red local. Usa una red con contraseña, activa el PIN si entra más gente y no abras estos puertos a internet.
+
+## Qué falta comprobar
+
+Nada de esto se puede hacer sin el equipo real:
+
+| Prueba | Se aprueba si |
 |---|---|
-| `native/` | Motor C++17 unificado (`monitoreo_engine`): backends WASAPI (`miniaudio`) y Android (`Oboe`), `ClockFollower`, DSP (`StereoBiquad`, puerta, compresor, limitador de oído), `MonitorMixer` con DSP compartido por canal, `libopus` v1.5.2 (tramas de 2.5 ms), protocolo UDP `"MSC0"` con redundancia `N-1`, `JitterBuffer` y herramientas CLI de Fase 0. |
-| `shared/` | Kotlin Multiplatform + Compose Multiplatform: modelo común, puente JNI `NativeEngine`, `WifiProbe` compartido (Windows/Android) y UI de **Centro de Evaluación Fase 0**. |
-| `desktopApp/` | Aplicación de escritorio Windows (`MonitoreoSC.exe`). |
-| `app/` | Módulo Android (`com.monitoreosc`, Oboe Prefab + `WIFI_MODE_FULL_LOW_LATENCY`). Se activa automáticamente en `settings.gradle.kts` cuando existe Android SDK. |
-| `tools/` | Scripts de compilación nativa (`build_windows_native.ps1`). |
-| `docs/` | Registro de decisiones y mediciones (`DECISIONS.md`). |
+| **App en teléfonos Android.** Compila y se empaqueta, pero nunca se ha ejecutado en un teléfono | Entra, suena y sigue con la pantalla apagada |
+| **0.1 Retraso del teléfono** con cable, en 2 o 3 modelos | ≤ 20 ms en al menos la mitad |
+| **0.2 Red** de 5 GHz, 10 minutos, con y sin internet | Pérdida < 0.1 % y p99.9 ≤ 10 ms |
+| **0.3 Extremo a extremo** con micrófono y músicos | ≤ 30 ms y los músicos lo aceptan |
+| **0.4 PC vieja**, 16 canales × 4 músicos | < 50 % de un núcleo y sin cortes |
+| **Consola real** por WASAPI o ASIO | Aparecen todos los canales |
+| **Modo cable** con una interfaz de varias salidas | Cada par lleva la mezcla de su músico |
+| **Ensayo de 60 minutos** con 4 teléfonos | 3 cortes o menos por teléfono |
 
-## Cómo ejecutar las pruebas de la Fase 0
+Empieza por 0.1. Si los teléfonos no bajan de 20 ms, usa el modo cable.
 
-### 0.1 Audio, canales USB y latencia estimada
-Ejecuta la app de escritorio (`.\gradlew.bat :desktopApp:run`) y abre la pestaña **0.1 Audio y Latencia**:
-- Revisa cuántos canales reales expone tu consola o interfaz por WASAPI en **Entradas / Captura**.
-- Abre una salida (Shared o Exclusive), prueba el tono de 440 Hz y verifica la latencia estimada (`≤ 20 ms`).
-- En Android (cuando se compile con SDK/NDK), repite con audífonos de cable en 2 o 3 teléfonos distintos.
-
-### 0.2 Red WiFi UDP (2.5 ms, 400 pkt/s, copia redundante `N-1`)
-Desde la app (pestaña **0.2 Red WiFi UDP**) o usando el ejecutable autónomo `phase0_wifi_probe.exe`:
+Las pruebas 0.1, 0.2 y 0.4 están en la sección **Pruebas** del programa. También hay herramientas sueltas:
 
 ```powershell
-# En el equipo receptor
-.\native\build-windows\phase0_wifi_probe.exe --recv --port 9940 --seconds 600
+# 0.2: receptor y emisor (en dos equipos)
+.\native\build-windows\phase0_wifi_probe.exe --recv --port 9950 --seconds 600
+.\native\build-windows\phase0_wifi_probe.exe --send <IP_RECEPTOR> --port 9950 --seconds 600 --musicians 1
 
-# En el equipo emisor
-.\native\build-windows\phase0_wifi_probe.exe --send <IP_RECEPTOR> --port 9940 --seconds 600 --musicians 1
-```
-
-**Criterio:** pérdida final `< 0.1 %` y variación `p99.9 ≤ 10.0 ms` en router 5 GHz (con y sin internet) y zona WiFi de la PC.
-
-### 0.3 Latencia física extremo a extremo (con micrófono)
-Acerca un micrófono al audífono o conecta un cable de loopback y ejecuta:
-
-```powershell
-.\native\build-windows\phase0_loopback_meter.exe --list
+# 0.3: retraso real con un micrófono junto al audífono
 .\native\build-windows\phase0_loopback_meter.exe --pulses 8
+
+# 0.4: se copia sola a la PC vieja, no necesita instalar nada
+.\native\build-windows\phase0_cpu_bench.exe
+
+# Entradas de Windows y drivers ASIO de esta PC (abre los equipos, no graba)
+.\native\build-windows\server_tests.exe --wasapi
+.\native\build-windows\server_tests.exe --asio
 ```
 
-**Criterio:** mediana `≤ 30.0 ms` y validación auditiva con músicos.
+## Compilar
 
-### 0.4 Benchmark para PC vieja (sin instalar dependencias)
-Copia `native\build-windows\phase0_cpu_bench.exe` (enlazado estáticamente) a la PC más lenta que tengas y ejecútalo:
-
-```powershell
-.\phase0_cpu_bench.exe
-```
-
-**Criterio en `16 × 4` (DSP compartido + Opus 2.5 ms):** `< 50 %` de un núcleo y `0` cortes mayores a `2.667 ms`.
-
-## Compilación
-
-Requisitos en Windows: JDK 17+, CMake 3.22+, Ninja y LLVM-MinGW (`clang`/`clang++`).
+Requisitos en Windows: JDK 17 o superior, CMake 3.22+, Ninja y LLVM-MinGW. Para Android, además, SDK y NDK. Sin ellos se compila solo la parte de Windows.
 
 ```powershell
-# Compilar motor nativo + herramientas + pruebas C++17 (incluye descarga automatica de libopus v1.5.2)
+# Motor nativo, herramientas y pruebas de C++
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build_windows_native.ps1 -RunTests
-
-# Ejecutar pruebas JVM/JNI y compilar la app de escritorio
-.\gradlew.bat :shared:desktopTest :desktopApp:compileKotlinDesktop
-
-# Ejecutar la app de escritorio
+# Pruebas de Kotlin
+.\gradlew.bat :shared:desktopTest
+# Abrir el programa sin instalarlo
 .\gradlew.bat :desktopApp:run
+# Instalador, con la app de Android incluida
+.\gradlew.bat :desktopApp:packageExe
 ```
+
+| Resultado | Carpeta |
+|---|---|
+| Instalador de Windows | `desktopApp/build/compose/binaries/main/exe/` |
+| APK de Android | `app/build/outputs/apk/release/` |
+
+El APK se firma con la clave de desarrollo de la PC que lo compila. Sirve para instalarlo a mano, pero un APK compilado en otra PC no podrá actualizarlo. Para usar una firma propia, añade `firma.archivo`, `firma.alias` y `firma.clave` a `local.properties`.
+
+## Estructura
+
+| Carpeta | Contenido |
+|---|---|
+| `native/` | Motor C++17: mezcla y efectos (`core`), servidor (`server`), receptor (`client`), red (`net`), WASAPI/ASIO/Oboe (`platform`), pruebas y herramientas |
+| `shared/` | Kotlin y Compose: modelo, protocolo de control, pantallas y página web |
+| `desktopApp/` | Programa de Windows |
+| `app/` | App de Android |
+| `docs/` | [Decisiones y mediciones](docs/DECISIONS.md) |
+
+El plan original y su avance están en [PLAN.md](PLAN.md).
 
 ## Licencia
 
-Este proyecto se distribuye bajo **GNU General Public License v3.0 (GPLv3)**. Consulta [LICENSE](LICENSE).  
-Dependencias de terceros compatibles: `miniaudio` (MIT-0), `libopus` (BSD-3-Clause) y `Oboe` (Apache-2.0).
+**GNU General Public License v3.0**. Consulta [LICENSE](LICENSE). Usa `miniaudio` (MIT-0), `libopus` (BSD-3-Clause), `Oboe` (Apache-2.0), `ZXing` (Apache-2.0) y el SDK de ASIO de Steinberg bajo GPLv3. ASIO es una marca de Steinberg Media Technologies GmbH.

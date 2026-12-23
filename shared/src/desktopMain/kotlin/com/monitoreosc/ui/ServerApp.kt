@@ -1,0 +1,141 @@
+package com.monitoreosc.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.monitoreosc.server.HubState
+import com.monitoreosc.server.RunState
+import com.monitoreosc.server.ServerStats
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+enum class ServerSection(val label: String) {
+    Stage("Escenario"), Channels("Canales"), Band("Músicos"), Effects("Efectos"), Boards("Tableros"),
+    Outputs("Salidas y calidad"), Network("Red WiFi"), Listen("Escuchar aquí"), Tests("Pruebas"),
+}
+
+@Composable
+fun rememberStats(server: ServerRuntime): State<ServerStats> = produceState(ServerStats(), server) {
+    while (true) {
+        value = runCatching { server.engine.stats() }.getOrDefault(ServerStats())
+        delay(250)
+    }
+}
+
+@Composable
+fun ServerApp(server: ServerRuntime, start: ServerSection = ServerSection.Stage) = MscTheme {
+    CompositionLocalProvider(LocalServer provides server) {
+        val state by server.hub.state.collectAsState()
+        val stats by rememberStats(server)
+        var section by remember { mutableStateOf(start) }
+        Row(Modifier.fillMaxSize().background(Msc.bg)) {
+            Column(
+                Modifier.width(196.dp).fillMaxHeight().background(Msc.panel).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text("MonitoreoSC", Modifier.padding(start = 12.dp, top = 6.dp, bottom = 14.dp), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Msc.text)
+                ServerSection.entries.forEach { s ->
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                            .background(if (section == s) Msc.raised else Msc.panel, RoundedCornerShape(8.dp))
+                            .selectable(section == s, role = Role.Tab) { section = s }.padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) { Text(s.label, fontSize = 15.sp, color = if (section == s) Msc.text else Msc.muted, fontWeight = if (section == s) FontWeight.SemiBold else FontWeight.Normal) }
+                }
+                Spacer(Modifier.weight(1f))
+                RunCard(server, state, stats)
+            }
+            Box(Modifier.weight(1f).fillMaxHeight().padding(18.dp)) {
+                when (section) {
+                    ServerSection.Stage -> StageScreen(state, stats)
+                    ServerSection.Channels -> ChannelsScreen(state)
+                    ServerSection.Band -> BandScreen(state)
+                    ServerSection.Effects -> EffectsScreen(state)
+                    ServerSection.Boards -> BoardsScreen(state)
+                    ServerSection.Outputs -> OutputsScreen(state, stats)
+                    ServerSection.Network -> NetworkScreen(state)
+                    ServerSection.Listen -> MusicianApp(chooseOutput = true)
+                    ServerSection.Tests -> DiagnosticsScreen()
+                }
+            }
+        }
+    }
+}
+
+/** Siempre a la vista: estado del servidor y el botón para arrancarlo o detenerlo. */
+@Composable
+private fun RunCard(server: ServerRuntime, state: HubState, stats: ServerStats) {
+    val (color, text) = when (state.run) {
+        RunState.Running -> if (stats.sourceConnected) Msc.signal to "Funcionando" else Msc.solo to "Sin interfaz"
+        RunState.Starting -> Msc.solo to "Abriendo…"
+        RunState.Recovering -> Msc.solo to "Recuperando…"
+        RunState.Stopped -> Msc.muted to "Detenido"
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (stats.recording) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Dot(Msc.mute); Text("Grabando ${clock(stats.recordedSeconds)}", fontSize = 13.sp, color = Msc.text)
+            }
+        }
+        Row(
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) { Dot(color); Text(text, fontSize = 14.sp, color = Msc.text) }
+        if (state.running) {
+            Hint(String.format(Locale.US, "%d músicos · %.0f %% de carga", stats.activeMusicians, stats.loadPercent))
+        }
+        if (state.message.isNotEmpty()) Text(state.message, fontSize = 13.sp, lineHeight = 17.sp, color = Msc.mute, maxLines = 8, overflow = TextOverflow.Ellipsis)
+        StartStop(server, state, stats, Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+fun StartStop(server: ServerRuntime, state: HubState, stats: ServerStats, modifier: Modifier = Modifier) {
+    var sure by remember { mutableStateOf(false) }
+    LaunchedEffect(sure) { if (sure) { delay(4000); sure = false } }
+    if (state.run == RunState.Stopped || state.run == RunState.Starting) {
+        MainButton("Iniciar", { server.io { server.hub.start() } }, modifier, enabled = state.run == RunState.Stopped)
+    } else {
+        // Un clic accidental no debe dejar a la banda sin monitores.
+        QuietButton(if (sure) "¿Seguro? Detener" else "Detener", {
+            if (sure || stats.activeMusicians == 0) { sure = false; server.io { server.hub.stop() } } else sure = true
+        }, modifier)
+    }
+}
+
+fun clock(seconds: Double): String {
+    val s = seconds.toInt().coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
