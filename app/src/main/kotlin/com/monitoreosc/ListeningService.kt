@@ -10,13 +10,14 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
-import com.monitoreosc.musician.LinkStatus
 import com.monitoreosc.ui.MusicianRuntime
 
 /** Mantiene vivo el sonido y el WiFi rápido aunque se bloquee la pantalla o se abra otra app. */
 class ListeningService : Service() {
     private var releaseWifi: (() -> Unit)? = null
+    private var awake: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -33,14 +34,26 @@ class ListeningService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         if (releaseWifi == null) releaseWifi = WifiLowLatencyLock(this).acquire()
-        // La sesión pudo terminar mientras Android arrancaba el servicio.
-        if (MusicianRuntime.session.ui.value.status == LinkStatus.Idle) stopSelf()
+        if (awake == null) awake = keepProcessorAwake()
+        // Primero se anuncia y después se mira `wanted`: así stop() nunca queda sin efecto.
+        running = this
+        if (!wanted) stopSelf()
         return START_NOT_STICKY
     }
 
+    /** Con la pantalla apagada, el hilo que recibe el audio se dormiría sin esto. */
+    private fun keepProcessorAwake(): PowerManager.WakeLock =
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MonitoreoSC:Escucha").apply {
+            setReferenceCounted(false)
+            acquire(MAX_AWAKE_MS)
+        }
+
     override fun onDestroy() {
+        if (running === this) running = null
         releaseWifi?.invoke()
         releaseWifi = null
+        awake?.takeIf { it.isHeld }?.release()
+        awake = null
         super.onDestroy()
     }
 
@@ -77,15 +90,25 @@ class ListeningService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val EXTRA_SERVER = "servidor"
         private const val ACTION_LEAVE = "com.monitoreosc.SALIR"
+        private const val MAX_AWAKE_MS = 12 * 60 * 60 * 1000L
+
+        @Volatile private var running: ListeningService? = null
+        @Volatile private var wanted = false
 
         fun start(context: Context, server: String) {
+            wanted = true
             // Con la app en segundo plano Android puede negarlo; el sonido sigue mientras no la cierre.
             runCatching { context.startForegroundService(Intent(context, ListeningService::class.java).putExtra(EXTRA_SERVER, server)) }
                 .onFailure { Log.w("MonitoreoSC", "No se pudo iniciar el servicio", it) }
         }
 
-        fun stop(context: Context) {
-            context.stopService(Intent(context, ListeningService::class.java))
+        /**
+         * Detener un servicio que Android todavía está arrancando cierra la app con un error. Si aún
+         * no llegó a onStartCommand, él mismo verá que ya no hace falta y se detendrá.
+         */
+        fun stop() {
+            wanted = false
+            running?.stopSelf()
         }
     }
 }

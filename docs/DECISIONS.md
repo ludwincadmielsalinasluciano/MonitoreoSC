@@ -74,7 +74,7 @@ Equipo: Windows x64, AMD Ryzen 7 7735HS (16 GB RAM), LLVM-MinGW `clang++ 23.1.7`
 - **Motivo:** es el plan B si el retraso de los teléfonos no baja de 20 ms. Con ASIO, entrada y salida comparten reloj.
 
 ## D-011 — Android sin internet y en segundo plano (2026-12-22)
-- **Decisión:** la app se ata al WiFi aunque el router no tenga internet, y escucha desde un servicio de reproducción para seguir con la pantalla apagada.
+- **Decisión:** la app se ata al WiFi aunque el router no tenga internet, y escucha desde un servicio de reproducción que mantiene despierto el procesador, para seguir con la pantalla apagada.
 - **Motivo:** sin eso, Android puede mandar el tráfico por los datos móviles. **No se ha comprobado en un teléfono.**
 
 ## D-012 — El programa reparte la app de Android (2026-12-22)

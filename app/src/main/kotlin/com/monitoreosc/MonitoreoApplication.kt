@@ -10,6 +10,6 @@ class MonitoreoApplication : Application() {
         AndroidPlatform.init(this)
         PlatformNetwork.lowLatencyWifiLockFactory = { WifiLowLatencyLock(this).acquire() }
         AndroidPlatform.onConnect = { server -> ListeningService.start(this, server) }
-        AndroidPlatform.onDisconnect = { ListeningService.stop(this) }
+        AndroidPlatform.onDisconnect = { ListeningService.stop() }
     }
 }
