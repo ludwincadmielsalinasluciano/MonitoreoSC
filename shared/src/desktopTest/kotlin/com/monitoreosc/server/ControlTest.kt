@@ -318,6 +318,12 @@ class ControlTest {
         assertEquals(400, raw("/api/hello", "POST", "application/json", "{mal".toByteArray()).responseCode)
         assertEquals(413, raw("/api/hello", "POST", "application/json", ByteArray(70_000) { 32 }).responseCode)
         assertEquals(404, raw("/../actual.json").responseCode)
+        // El logo que muestran la pestaña del navegador y el acceso directo del teléfono.
+        for (icon in listOf("/favicon.ico" to "image/x-icon", "/icono.png" to "image/png")) raw(icon.first).run {
+            assertEquals(200, responseCode)
+            assertEquals(icon.second, contentType)
+            assertTrue(inputStream.use { it.readBytes() }.size > 1000)
+        }
         assertNull(raw("/api/state").apply { responseCode }.getHeaderField("Access-Control-Allow-Origin"))
         Socket("127.0.0.1", port).use { s ->
             s.getOutputStream().write("GET / HTTP/1.1\r\nHost: pagina-ajena.example\r\n\r\n".toByteArray())

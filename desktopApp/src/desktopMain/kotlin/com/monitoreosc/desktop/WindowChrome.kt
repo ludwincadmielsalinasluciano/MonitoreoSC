@@ -1,17 +1,13 @@
 package com.monitoreosc.desktop
 
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.painter.Painter
-import com.monitoreosc.ui.StagePalette
-import com.monitoreosc.ui.drawBrand
+import java.awt.image.BufferedImage
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.SymbolLookup
 import java.lang.foreign.ValueLayout
+import javax.imageio.ImageIO
 
 private const val DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 private const val DWMWA_CAPTION_COLOR = 35 // Windows 11; en Windows 10 se ignora.
@@ -42,12 +38,9 @@ internal fun darkenTitleBar(windowHandle: Long) {
     }
 }
 
-/** Icono de la ventana y de la barra de tareas: los tres faders de la marca. */
-internal object BrandIcon : Painter() {
-    override val intrinsicSize = Size(256f, 256f)
-
-    override fun DrawScope.onDraw() {
-        drawRoundRect(StagePalette.Panel, cornerRadius = CornerRadius(size.width * 0.22f))
-        drawBrand()
+/** Icono de la ventana y de la barra de tareas, dibujado aparte para cada tamaño: así Windows no lo encoge ni lo emborrona. */
+internal val windowIcons: List<BufferedImage> by lazy {
+    listOf(16, 20, 24, 32, 40, 48, 64, 128).mapNotNull { size ->
+        object {}.javaClass.getResource("/icono/$size.png")?.let(ImageIO::read)
     }
 }

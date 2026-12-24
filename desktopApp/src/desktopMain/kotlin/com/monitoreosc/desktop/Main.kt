@@ -54,12 +54,14 @@ fun main(args: Array<String>) {
         Window(
             onCloseRequest = { if (server.engine.stats().activeMusicians > 0) closing = true else quit() },
             title = "MonitoreoSC",
-            icon = BrandIcon,
             state = rememberWindowState(size = remember { startSize() }),
         ) {
             // La interfaz se encoge entera, así que cabe en una ventana más chica que antes.
             window.minimumSize = Dimension(800, 540)
-            LaunchedEffect(window) { darkenTitleBar(window.windowHandle) }
+            LaunchedEffect(window) {
+                window.iconImages = windowIcons
+                darkenTitleBar(window.windowHandle)
+            }
             ServerApp(server, section ?: ServerSection.Stage)
             if (closing) MscTheme {
                 SheetDialog("Hay músicos escuchando", { closing = false }) {

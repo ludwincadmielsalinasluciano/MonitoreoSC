@@ -56,6 +56,7 @@ compose.desktop {
             modules("java.instrument", "java.management", "java.prefs", "jdk.httpserver", "jdk.management", "jdk.unsupported")
 
             windows {
+                iconFile.set(project.file("icono/MonitoreoSC.ico"))
                 menuGroup = "MonitoreoSC"
                 shortcut = true
                 dirChooser = true

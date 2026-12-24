@@ -109,7 +109,8 @@ class ControlServer(private val hub: MonitorHub, private val pollMs: Long = 10_0
             "GET /app.apk" -> apk(x)
             // La página pregunta así si hay app para descargar.
             "HEAD /app.apk" -> x.sendResponseHeaders(if (androidApp() != null) 200 else 404, -1)
-            "GET /favicon.ico" -> send(x, 204, "image/x-icon", ByteArray(0))
+            "GET /favicon.ico" -> resource(x, "favicon.ico", "image/x-icon")
+            "GET /icono.png" -> resource(x, "icono.png", "image/png")
             else -> fail(x, 404, "ruta", "No existe.")
         }
     }

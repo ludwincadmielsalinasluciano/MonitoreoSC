@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Icono de la notificación: los audífonos del logo, sin letras. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M4,9h3v6h-3zM10.5,4h3v16h-3zM17,7h3v10h-3z" />
+    android:width="24dp" android:height="24dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M12.5,56L12.5,47A37.5,37.5 0 0 1 87.5,47L87.5,56L75,56L75,47A25,25 0 0 0 25,47L25,56ZM15.25,50L22.25,50A9,9 0 0 1 31.25,59L31.25,78.5A9,9 0 0 1 22.25,87.5L15.25,87.5A9,9 0 0 1 6.25,78.5L6.25,59A9,9 0 0 1 15.25,50ZM77.75,50L84.75,50A9,9 0 0 1 93.75,59L93.75,78.5A9,9 0 0 1 84.75,87.5L77.75,87.5A9,9 0 0 1 68.75,78.5L68.75,59A9,9 0 0 1 77.75,50Z" />
 </vector>

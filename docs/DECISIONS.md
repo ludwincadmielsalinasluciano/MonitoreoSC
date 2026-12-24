@@ -121,6 +121,11 @@ Equipo: Windows x64, AMD Ryzen 7 7735HS (16 GB RAM), LLVM-MinGW `clang++ 23.1.7`
 - **Compilar pide JDK 22 o superior**, por la llamada a Windows que oscurece la barra de título. El programa instalado ya trae su propio Java.
 - **Solo cambió la apariencia.** El motor de audio, el protocolo, los archivos guardados y las funciones son los mismos de la 0.10.0.
 
+## D-019 — Logo de la casa SC (2026-12-24)
+- SC es Salinas Cadmiel. Los cuatro programas comparten placa negra y el monograma grabado en un objeto propio; el de MonitoreoSC son unos audífonos violeta `#A07CFF`. Reemplaza a los tres faders.
+- Los originales y el programa que los dibuja están fuera del repositorio, en `Prueba/marca`. Aquí quedan `desktopApp/icono` (ejecutable e instalador), `resources/icono` (ventana, un PNG por tamaño), `BrandMark.kt` (barra lateral), los vectores de Android y `web/favicon.ico` e `icono.png`.
+- En la barra lateral los audífonos siguen poniéndose verdes mientras sale sonido. Hasta 24 px se usa una versión sin letras.
+
 ## M-001 — Mediciones de la versión 0.9.0 (2026-12-22)
 Mismo equipo que M-000. Todo se midió **dentro de una sola PC**, sin WiFi, consola ni teléfonos.
 

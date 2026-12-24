@@ -29,11 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -105,27 +100,12 @@ fun ServerApp(server: ServerRuntime, start: ServerSection = ServerSection.Stage)
     }
 }
 
-/** Marca de la app: tres faders, uno por músico. Se ponen verdes mientras sale sonido. */
+/** Marca de la app. Los audífonos se ponen verdes mientras sale sonido. */
 @Composable
 private fun Brand(sounding: Boolean) {
     Row(Modifier.padding(start = 4.dp, top = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Canvas(Modifier.size(36.dp).glassBody(Msc.well, 12.dp)) { drawBrand(if (sounding) Msc.signal else Msc.touch) }
+        Canvas(Modifier.size(36.dp).glassBody(Msc.well, 12.dp)) { drawBrand(if (sounding) Msc.signal else BrandColor) }
         Text("MonitoreoSC", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Msc.critical)
-    }
-}
-
-/** Los mismos tres faders del icono de Android. */
-fun DrawScope.drawBrand(color: Color = StagePalette.Active) {
-    val w = size.width * 0.09f
-    listOf(0.60f, 0.38f, 0.52f).forEachIndexed { i, knob ->
-        val x = size.width * (0.27f + 0.23f * i)
-        val r = CornerRadius(w / 2)
-        val top = size.height * 0.22f
-        val bottom = size.height * 0.78f
-        val y = size.height * knob
-        drawRoundRect(StagePalette.ControlBorder, Offset(x - w / 2, top), Size(w, bottom - top), r)
-        drawRoundRect(color, Offset(x - w / 2, y), Size(w, bottom - y), r)
-        drawRoundRect(StagePalette.TextCritical, Offset(x - w * 1.15f, y - w * 0.75f), Size(w * 2.3f, w * 1.5f), CornerRadius(w * 0.6f))
     }
 }
 
