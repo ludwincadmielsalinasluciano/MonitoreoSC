@@ -1,5 +1,6 @@
 package com.monitoreosc.desktop
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,8 @@ import com.monitoreosc.ui.ServerRuntime
 import com.monitoreosc.ui.ServerSection
 import com.monitoreosc.ui.Hint
 import com.monitoreosc.ui.SheetDialog
+import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import javax.swing.JOptionPane
 import kotlin.system.exitProcess
 
@@ -51,9 +54,12 @@ fun main(args: Array<String>) {
         Window(
             onCloseRequest = { if (server.engine.stats().activeMusicians > 0) closing = true else quit() },
             title = "MonitoreoSC",
-            state = rememberWindowState(size = DpSize(1240.dp, 800.dp)),
+            icon = BrandIcon,
+            state = rememberWindowState(size = remember { startSize() }),
         ) {
-            window.minimumSize = java.awt.Dimension(1000, 640)
+            // La interfaz se encoge entera, así que cabe en una ventana más chica que antes.
+            window.minimumSize = Dimension(800, 540)
+            LaunchedEffect(window) { darkenTitleBar(window.windowHandle) }
             ServerApp(server, section ?: ServerSection.Stage)
             if (closing) MscTheme {
                 SheetDialog("Hay músicos escuchando", { closing = false }) {
@@ -64,4 +70,10 @@ fun main(args: Array<String>) {
             }
         }
     }
+}
+
+/** Abre amplia, pero siempre dentro de la pantalla y sin tapar la barra de tareas. */
+private fun startSize(): DpSize {
+    val screen = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+    return DpSize(minOf(1440, screen.width - 60).dp, minOf(900, screen.height - 40).dp)
 }

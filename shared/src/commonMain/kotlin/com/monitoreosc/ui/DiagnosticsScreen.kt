@@ -58,11 +58,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-private val PanelBg = Msc.panel
-private val PanelBorder = Msc.line
 private val AccentGreen = Msc.signal
-private val AccentAmber = Msc.solo
-private val AccentRed = Msc.mute
+private val AccentAmber = Msc.next
+private val AccentRed = Msc.alert
 private val AccentCyan = Msc.touch
 private val TextMuted = Msc.muted
 
@@ -78,7 +76,7 @@ fun DiagnosticsScreen(modifier: Modifier = Modifier) {
             Choice("0.2 Red WiFi", selectedTab == 1) { selectedTab = 1 }
             Choice("0.4 Procesador", selectedTab == 2) { selectedTab = 2 }
         }
-        if (!nativeOk) Hint("El motor nativo no está disponible.", color = Msc.mute)
+        if (!nativeOk) Hint("El motor nativo no está disponible.", color = Msc.alert)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (selectedTab) {
                 0 -> AudioLatencyTab(nativeOk)
@@ -156,8 +154,7 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Msc.raised, RoundedCornerShape(6.dp))
-                                    .border(1.dp, PanelBorder, RoundedCornerShape(6.dp))
+                                    .glassBody(Msc.raised, 10.dp)
                                     .padding(10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
@@ -187,9 +184,7 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(if (active) Color(0xFF24435A) else Msc.raised, RoundedCornerShape(6.dp))
-                                .border(1.dp, if (active) AccentGreen else PanelBorder, RoundedCornerShape(6.dp))
-                                .clickable { selectedOutId = dev.id }
+                                .glassRow(active, 10.dp) { selectedOutId = dev.id }
                                 .padding(10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -205,7 +200,7 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { refreshDevices() }) { Text("Actualizar") }
+                    QuietButton("Actualizar", { refreshDevices() })
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = exclusiveMode, onCheckedChange = { exclusiveMode = it })
                         Text("Intentar Exclusive", fontSize = 12.sp)
@@ -215,9 +210,7 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
     }, {
             PanelCard("Medición en vivo — Criterio Fase 0.1 (≤ 20 ms)") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = nativeOk && !streamOpen,
-                        onClick = {
+                    MainButton("Abrir salida", {
                             val code = NativeEngine.openTestOutput(selectedOutId, 0, exclusiveMode)
                             if (code == 0) {
                                 streamOpen = true
@@ -226,31 +219,18 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
                             } else {
                                 statusMsg = "No se pudo abrir salida (código $code)."
                             }
-                        },
-                    ) { Text("Abrir salida") }
+                        }, enabled = nativeOk && !streamOpen)
 
-                    OutlinedButton(
-                        enabled = streamOpen,
-                        onClick = {
+                    QuietButton("Cerrar", {
                             toneEnabled = false
                             NativeEngine.setTestTone(false)
                             NativeEngine.closeTestOutput()
                             streamOpen = false
                             statusMsg = "Flujo cerrado."
-                        },
-                    ) { Text("Cerrar") }
+                        }, enabled = streamOpen)
 
-                    Button(
-                        enabled = streamOpen,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (toneEnabled) AccentAmber else Color(0xFF2C3440),
-                            contentColor = Color.White,
-                        ),
-                        onClick = {
-                            toneEnabled = !toneEnabled
-                            NativeEngine.setTestTone(toneEnabled)
-                        },
-                    ) { Text(if (toneEnabled) "Apagar 440 Hz" else "Tono 440 Hz") }
+                    if (toneEnabled) MainButton("Apagar 440 Hz", { toneEnabled = false; NativeEngine.setTestTone(false) }, enabled = streamOpen, playing = true)
+                    else QuietButton("Tono 440 Hz", { toneEnabled = true; NativeEngine.setTestTone(true) }, enabled = streamOpen)
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -263,7 +243,7 @@ private fun AudioLatencyTab(nativeOk: Boolean) {
 
                 Text("Latencia estimada", fontSize = 12.sp, color = TextMuted)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(latStr, fontSize = 36.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, color = latColor)
+                    Figure(latStr, 38.sp, color = latColor, weight = FontWeight.Bold)
                     if (metrics.latencyMillis > 0) {
                         Badge(if (metrics.passesPhase01) "APRUEBA ≤ 20 ms" else "ALTA > 20 ms", latColor)
                     }
@@ -307,42 +287,16 @@ private fun WifiProbeTab() {
                     color = AccentCyan,
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = targetIp,
-                    onValueChange = { targetIp = it.trim() },
-                    label = { Text("IP destino (para modo Emisor)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Field("IP destino (para modo Emisor)", targetIp, Modifier.fillMaxWidth()) { targetIp = it.trim() }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = { portText = it.filter(Char::isDigit) },
-                        label = { Text("Puerto UDP") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = secondsText,
-                        onValueChange = { secondsText = it.filter(Char::isDigit) },
-                        label = { Text("Segundos (600 = 10 min)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = musiciansText,
-                        onValueChange = { musiciansText = it.filter(Char::isDigit) },
-                        label = { Text("Mezclas") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.7f),
-                    )
+                    Field("Puerto UDP", portText, Modifier.weight(1f)) { portText = it.filter(Char::isDigit) }
+                    Field("Segundos (600 = 10 min)", secondsText, Modifier.weight(1f)) { secondsText = it.filter(Char::isDigit) }
+                    Field("Mezclas", musiciansText, Modifier.weight(0.7f)) { musiciansText = it.filter(Char::isDigit) }
                 }
                 Spacer(Modifier.height(12.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        enabled = !stats.running,
-                        onClick = {
+                    MainButton("Iniciar Receptor", {
                             val port = portText.toIntOrNull() ?: WifiProbe.DEFAULT_PORT
                             val secs = secondsText.toIntOrNull() ?: 60
                             scope.launch {
@@ -358,13 +312,9 @@ private fun WifiProbeTab() {
                                 release()
                                 stats = result
                             }
-                        },
-                    ) { Text("Iniciar Receptor") }
+                        }, enabled = !stats.running)
 
-                    Button(
-                        enabled = !stats.running,
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color(0xFF061619)),
-                        onClick = {
+                    MainButton("Iniciar Emisor", {
                             val port = portText.toIntOrNull() ?: WifiProbe.DEFAULT_PORT
                             val secs = secondsText.toIntOrNull() ?: 60
                             val mus = musiciansText.toIntOrNull() ?: 1
@@ -381,13 +331,9 @@ private fun WifiProbeTab() {
                                 release()
                                 stats = result
                             }
-                        },
-                    ) { Text("Iniciar Emisor") }
+                        }, enabled = !stats.running)
 
-                    OutlinedButton(
-                        enabled = stats.running,
-                        onClick = { probe.cancel() },
-                    ) { Text("Detener") }
+                    QuietButton("Detener", { probe.cancel() }, enabled = stats.running)
                 }
             }
     }, {
@@ -447,15 +393,9 @@ private fun CpuBenchTab(nativeOk: Boolean) {
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         PanelCard("Benchmark Fase 0.4 — Meta 16×4: < 50 % de 1 núcleo y 0 cortes > 2.667 ms") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = nativeOk && !running,
-                    onClick = { runBench(listOf(16 to 4), 2500) },
-                ) { Text("Prueba Oficial 0.4 (16×4)") }
+                MainButton("Prueba Oficial 0.4 (16×4)", { runBench(listOf(16 to 4), 2500) }, enabled = nativeOk && !running)
 
-                OutlinedButton(
-                    enabled = nativeOk && !running,
-                    onClick = { runBench(listOf(8 to 4, 16 to 4, 16 to 8, 32 to 8, 32 to 16), 1500) },
-                ) { Text("Matriz completa (rápida)") }
+                QuietButton("Matriz completa (rápida)", { runBench(listOf(8 to 4, 16 to 4, 16 to 8, 32 to 8, 32 to 16), 1500) }, enabled = nativeOk && !running)
 
                 Text(status, fontSize = 12.sp, color = AccentCyan)
             }
@@ -475,8 +415,7 @@ private fun CpuBenchTab(nativeOk: Boolean) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Msc.raised, RoundedCornerShape(6.dp))
-                                .border(1.dp, PanelBorder, RoundedCornerShape(6.dp))
+                                .glassBody(Msc.raised, 10.dp)
                                 .padding(10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -506,11 +445,10 @@ private fun PanelCard(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(PanelBg, RoundedCornerShape(10.dp))
-            .border(1.dp, PanelBorder, RoundedCornerShape(10.dp))
-            .padding(14.dp),
+            .stagePanel()
+            .padding(16.dp),
     ) {
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Msc.critical)
         Spacer(Modifier.height(10.dp))
         content()
     }
@@ -523,7 +461,7 @@ private fun MetricRow(label: String, value: String) {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, fontSize = 13.sp, color = TextMuted)
-        Text(value, fontSize = 13.sp, fontFamily = FontFamily.Monospace, color = Color.White)
+        Figure(value, 14.sp, weight = FontWeight.Medium)
     }
 }
 

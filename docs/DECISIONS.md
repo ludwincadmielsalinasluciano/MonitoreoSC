@@ -110,6 +110,17 @@ Equipo: Windows x64, AMD Ryzen 7 7735HS (16 GB RAM), LLVM-MinGW `clang++ 23.1.7`
 - **Decisión:** la PC le indica al teléfono qué colchón usar, y si el músico lo cambia, la PC se entera. Gana el último cambio.
 - **Motivo:** quien ve los cortes es el técnico, y durante una canción el músico no puede buscar el ajuste.
 
+## D-018 — Paleta de escenario y cristal de la casa (2026-12-23)
+- **Decisión:** la PC, la app de Android y la página web usan la paleta y el cristal de SecuenciasSC (sus decisiones D-050 y D-051). `StagePalette.kt` es copia exacta: si cambia un color, se cambia en las cuatro apps.
+- **Un color, un significado.** La tabla está en el README. El azul de antes pasó a cian y el silencio dejó de ser rojo: ahora es gris claro, y el rojo queda para alertas, grabación y borrar.
+- **Grupos:** ocho colores propios. `ScreenFitTest` comprueba que no se confundan entre sí ni con los de estado, y que la letra encima se lea.
+- **Dos cristales.** El desenfoque real solo está en la barra inferior (volumen general y pestañas), y solo mientras algo pasa por debajo. Si la lista cabe entera, la barra va lisa. Lo demás es translúcido con brillo en el borde, y los menús y cuadros son opacos.
+- **Dibujo guardado:** los medidores redibujan la pantalla unas 20 veces por segundo. Las teclas, los faders y las luces se dibujan una vez y se guardan como imagen (`snapshot` en `LiquidGlass.kt`). Sin eso, dibujar gastaba el doble.
+- **Tamaño:** la interfaz de la PC se encoge o crece entera (`ScreenFit.kt`), y la lista de canales usa las menos columnas con las que se ven todos. La página web hace el mismo reparto. La ventana puede bajar a 800 × 540; antes el mínimo era 1000 × 640.
+- **Android 11 o anterior** no tiene desenfoque de fondo: ahí la barra va casi opaca.
+- **Compilar pide JDK 22 o superior**, por la llamada a Windows que oscurece la barra de título. El programa instalado ya trae su propio Java.
+- **Solo cambió la apariencia.** El motor de audio, el protocolo, los archivos guardados y las funciones son los mismos de la 0.10.0.
+
 ## M-001 — Mediciones de la versión 0.9.0 (2026-12-22)
 Mismo equipo que M-000. Todo se midió **dentro de una sola PC**, sin WiFi, consola ni teléfonos.
 
@@ -142,3 +153,19 @@ Mismo equipo que M-000 y las mismas condiciones que M-001: **una sola PC**, sin 
 - **Página web:** se probó en un navegador de escritorio con tamaño de teléfono. Se comparó con el servidor después de reagrupar, y coincidieron los volúmenes, silencios y grupos. También se probó ayudar a otro músico, copiar su mezcla y perder el permiso a mitad de un movimiento.
 - **Cambio de colchón con el sonido andando**, desde la PC hacia el receptor de Windows: pasó de 11.5 a 15.8 ms en 3 s, sin cortes.
 - **Sin comprobar:** todo lo anterior en un teléfono Android y por WiFi, incluido el conteo de tropiezos del equipo.
+
+## M-003 — Consumo con la paleta de escenario (2026-12-23)
+Misma PC. Banda de demostración sonando y tres músicos de prueba en modo solo control. Porcentaje de **un núcleo** de los 16 lógicos.
+
+| Caso | Antes | Ahora |
+|---|---|---|
+| Músicos, 1920 × 1080, programa asentado | 18.0 % | 18.3 % |
+| Solo el hilo que dibuja en ese caso | 2.3 % | 6.1 % |
+| Músicos, ventana de 1000 × 640 con desenfoque activo | 17.7 % | 21.9 % |
+| Memoria | 280 MB | 350 MB |
+
+- El total varía varios puntos entre corridas porque Java sigue optimizando el programa durante el primer minuto. El hilo que dibuja es el dato más estable: gasta unos 4 puntos más, cerca de 0.3 % de todo el procesador.
+- El audio corre en hilos nativos aparte, que este cambio no toca.
+- **Pruebas:** 121 comprobaciones de C++ y 65 pruebas de Kotlin, sin fallos.
+- **Página web:** probada en un navegador de escritorio en 360 × 640, 393 × 852, acostada y en 1920 × 960.
+- **Sin comprobar:** el aspecto y el consumo en un teléfono Android real. Se compiló el APK y se dibujaron sus pantallas en la PC en cuatro tamaños.

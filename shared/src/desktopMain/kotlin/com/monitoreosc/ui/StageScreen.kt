@@ -3,20 +3,21 @@ package com.monitoreosc.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,16 +57,20 @@ import java.util.Locale
 
 @Composable
 fun StageScreen(state: HubState, stats: ServerStats) {
-    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            SourcePanel(state)
-            if (state.running && (state.settings.source == SourceKind.Files || state.settings.source == SourceKind.Demo)) Transport(state, stats)
-            if (state.running) {
-                RecordPanel(state, stats)
-                HealthPanel(stats)
+    // La columna del código QR crece con la ventana: así se escanea desde más lejos.
+    BoxWithConstraints {
+        val side = (maxWidth * 0.28f).coerceIn(300.dp, 440.dp)
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SourcePanel(state)
+                if (state.running && (state.settings.source == SourceKind.Files || state.settings.source == SourceKind.Demo)) Transport(state, stats)
+                if (state.running) {
+                    RecordPanel(state, stats)
+                    HealthPanel(stats)
+                }
             }
+            Column(Modifier.width(side).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) { JoinPanel(state) }
         }
-        Column(Modifier.width(320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) { JoinPanel(state) }
     }
 }
 
@@ -99,7 +104,7 @@ private fun SourcePanel(state: HubState) {
                 }
                 val device = inputs.firstOrNull { it.id == s.deviceId }
                 if (device != null && device.maxChannels <= 2) {
-                    Hint("Windows solo muestra ${device.maxChannels} canales de este equipo. Si tu consola tiene más, prueba con su driver ASIO.", color = Msc.solo)
+                    Hint("Windows solo muestra ${device.maxChannels} canales de este equipo. Si tu consola tiene más, prueba con su driver ASIO.", color = Msc.next)
                 }
                 SwitchRow("Uso exclusivo", s.exclusive, hint = "Menos retraso. Otros programas no podrán usar esta entrada.", enabled = idle) { on -> server.hub.updateSettings { it.copy(exclusive = on) } }
             }
@@ -147,15 +152,15 @@ private fun Transport(state: HubState, stats: ServerStats) {
     var dragging by remember { mutableStateOf<Float?>(null) }
     Panel(Modifier.fillMaxWidth(), "Reproducción") {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            MainButton(if (stats.playing) "Pausa" else "Tocar", { server.engine.setPlaying(!stats.playing) }, Modifier.width(110.dp))
+            MainButton(if (stats.playing) "Pausa" else "Tocar", { server.engine.setPlaying(!stats.playing) }, Modifier.width(110.dp), playing = stats.playing)
             if (stats.lengthSeconds > 0) {
                 QuietButton("Al inicio", { server.engine.seek(0.0) })
-                Slider(
+                GlassSlider(
                     dragging ?: (stats.positionSeconds / stats.lengthSeconds).toFloat().coerceIn(0f, 1f), { dragging = it },
                     Modifier.weight(1f).semantics { contentDescription = "Posición en la canción" },
-                    onValueChangeFinished = { dragging?.let { server.engine.seek(it * stats.lengthSeconds) }; dragging = null },
+                    onFinished = { dragging?.let { server.engine.seek(it * stats.lengthSeconds) }; dragging = null },
                 )
-                Text("${clock(dragging?.let { it * stats.lengthSeconds } ?: stats.positionSeconds)} / ${clock(stats.lengthSeconds)}", fontSize = 14.sp, color = Msc.text)
+                Figure("${clock(dragging?.let { it * stats.lengthSeconds } ?: stats.positionSeconds)} / ${clock(stats.lengthSeconds)}", 17.sp)
             }
         }
         if (stats.lengthSeconds > 0) SwitchRow("Repetir al terminar", state.settings.looping) { on -> server.hub.updateSettings { it.copy(looping = on) } }
@@ -170,15 +175,15 @@ private fun RecordPanel(state: HubState, stats: ServerStats) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (stats.recording) {
                 MainButton("Terminar", { server.io { server.engine.stopRecording() } }, danger = true)
-                Text(clock(stats.recordedSeconds), fontSize = 18.sp, color = Msc.text)
+                Figure(clock(stats.recordedSeconds), 20.sp)
             } else {
                 MainButton("Grabar", { server.io { note = server.hub.startRecording().fold({ "Se guarda en $it" }, { it.message.orEmpty() }) } })
             }
             QuietButton("Abrir carpeta", { server.io { runCatching { server.store.recordings.toFile().apply { mkdirs() }.let { Desktop.getDesktop().open(it) } } } })
         }
         Hint(note.ifEmpty { "Un WAV por canal, sin efectos. ${state.channelCount} canales ocupan unos ${megabytesPerMinute(state.channelCount)} MB por minuto." })
-        if (stats.recordDiskError) Hint("El disco falló o se llenó. La grabación se detuvo.", color = Msc.mute)
-        if (stats.recordDropped > 0) Hint("El disco no alcanza a escribir: se perdieron ${stats.recordDropped} bloques.", color = Msc.mute)
+        if (stats.recordDiskError) Hint("El disco falló o se llenó. La grabación se detuvo.", color = Msc.alert)
+        if (stats.recordDropped > 0) Hint("El disco no alcanza a escribir: se perdieron ${stats.recordDropped} bloques.", color = Msc.alert)
     }
 }
 
@@ -192,12 +197,12 @@ private fun HealthPanel(stats: ServerStats) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(30.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Reading("Músicos escuchando", "${stats.activeMusicians}")
             Reading("Canales", "${stats.channels} a ${stats.sampleRate / 1000.0} kHz")
-            Reading("Carga del procesador", String.format(Locale.US, "%.1f %%", stats.loadPercent), color = if (stats.loadPercent > 60) Msc.mute else Msc.text)
+            Reading("Carga del procesador", String.format(Locale.US, "%.1f %%", stats.loadPercent), color = if (stats.loadPercent > 60) Msc.alert else Msc.critical)
             Reading("Entrada", String.format(Locale.US, "%.1f ms", stats.inputLatencyMs))
-            Reading("Bloques tarde", "${stats.lateBlocks}", color = if (stats.lateBlocks > 0) Msc.solo else Msc.text)
-            Reading("Audio perdido en la entrada", "${stats.overflows}", color = if (stats.overflows > 0) Msc.mute else Msc.text)
+            Reading("Bloques tarde", "${stats.lateBlocks}", color = if (stats.lateBlocks > 0) Msc.alert else Msc.critical)
+            Reading("Audio perdido en la entrada", "${stats.overflows}", color = if (stats.overflows > 0) Msc.alert else Msc.critical)
         }
-        if (stats.loadPercent > 60) Hint("La PC va justa. Baja la calidad en Salidas y calidad, o quita efectos propios de los músicos.", color = Msc.solo)
+        if (stats.loadPercent > 60) Hint("La PC va justa. Baja la calidad en Salidas y calidad, o quita efectos propios de los músicos.", color = Msc.next)
     }
 }
 
@@ -215,14 +220,14 @@ private fun JoinPanel(state: HubState) {
     val address = addresses.firstOrNull { it.ip == chosen } ?: addresses.firstOrNull()
     Panel(Modifier.fillMaxWidth(), "Entrar desde el teléfono") {
         if (!server.controlOk) {
-            Hint("No se pudo abrir el puerto de control. Cierra otras copias de la app y vuelve a abrirla.", color = Msc.mute)
+            Hint("No se pudo abrir el puerto de control. Cierra otras copias de la app y vuelve a abrirla.", color = Msc.alert)
         } else if (address == null) {
-            Hint("Esta PC no está en ninguna red. Conéctala al router con cable, o crea una zona con cobertura inalámbrica móvil en Windows.", color = Msc.solo)
+            Hint("Esta PC no está en ninguna red. Conéctala al router con cable, o crea una zona con cobertura inalámbrica móvil en Windows.", color = Msc.next)
         } else {
             val url = JoinCode.url(address.ip, state.httpPort, state.settings.pin)
-            QrCode(url, Modifier.size(228.dp).align(Alignment.CenterHorizontally))
+            QrCode(url, Modifier.widthIn(max = 340.dp).fillMaxWidth(0.86f).aspectRatio(1f).align(Alignment.CenterHorizontally))
             SelectionContainer(Modifier.align(Alignment.CenterHorizontally)) {
-                Text("http://${address.ip}:${state.httpPort}", fontSize = 16.sp, color = Msc.text)
+                Figure("http://${address.ip}:${state.httpPort}", 18.sp)
             }
             Hint("Escanéalo con la cámara. Abre la página para controlar la mezcla" + (if (ControlServer.androidApp() != null) " y para instalar la app de Android." else " y desde ahí la app, si ya está instalada."))
             if (addresses.size > 1) Picker("Red", addresses, address, { "${it.ip} · ${it.label}" }) { chosen = it.ip }
@@ -230,14 +235,14 @@ private fun JoinPanel(state: HubState) {
         BoundField("Nombre del servidor", state.settings.serverName, Unit, Modifier.fillMaxWidth()) { v -> server.hub.updateSettings { it.copy(serverName = v) } }
         BoundField("PIN (opcional)", state.settings.pin, Unit, Modifier.fillMaxWidth(), "4 a 8 números") { v -> server.hub.updateSettings { it.copy(pin = v) } }
         if (state.settings.pin.isEmpty()) Hint("Sin PIN, cualquiera en esta red puede entrar a escuchar y mover su propia mezcla.")
-        if (!server.discoveryOk) Hint("La búsqueda automática está ocupada por otro programa. Los músicos pueden entrar con el QR.", color = Msc.solo)
+        if (!server.discoveryOk) Hint("La búsqueda automática está ocupada por otro programa. Los músicos pueden entrar con el QR.", color = Msc.next)
     }
 }
 
 @Composable
 private fun QrCode(text: String, modifier: Modifier) {
     val matrix = remember(text) { JoinCode.matrix(text) }
-    Canvas(modifier.background(Color.White, RoundedCornerShape(8.dp)).semantics { contentDescription = "Código QR para entrar: $text" }) {
+    Canvas(modifier.background(Color.White, RoundedCornerShape(14.dp)).semantics { contentDescription = "Código QR para entrar: $text" }) {
         val cell = size.minDimension / matrix.width
         for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
             // Un poco más grande que su celda para que no queden rayas entre módulos.

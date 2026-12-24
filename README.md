@@ -28,6 +28,24 @@ Monitoreo personal in-ear para bandas e iglesias. Una PC con Windows recibe los 
 
 **iPhone y otros equipos:** la misma dirección abre una página web que controla la mezcla. No reproduce audio, así que se usa junto con el modo cable. Otra PC con Windows sí puede escuchar, desde **Escuchar aquí**.
 
+## Colores
+
+MonitoreoSC usa la misma paleta de escenario que SecuenciasSC, GuitarraSC y LiveStageHost. Cada color significa una sola cosa en la PC, en el teléfono y en la página web:
+
+| Color | Significa |
+|---|---|
+| Verde | Suena o funciona |
+| Cian | Elegido o encendido |
+| Ámbar | Espera o pide atención: servidor detenido, reconectando, consejos |
+| Magenta | Click y guía (iconos ⏱ y 📢) cuando no tienen grupo |
+| Amarillo | Solo |
+| Rojo | Alerta, grabación o algo que borra |
+| Gris claro | Silenciado |
+
+Lo encendido va relleno con texto negro. Lo apagado es gris oscuro y solo lleva color en el borde o en la franja. Los medidores van sobre negro: verde, amarillo desde −12 dB y rojo en los últimos 3 dB. Los ocho grupos tienen colores propios, distintos de los de estado.
+
+La interfaz se ajusta a la ventana, desde 800 × 540 hasta una pantalla 4K, y la app del músico al teléfono vertical, acostado o tableta.
+
 ## Primer uso
 
 1. Instala y abre `MonitoreoSC-0.10.0.exe` en la PC. Conéctala al router por cable de red.
@@ -80,7 +98,7 @@ Las pruebas 0.1, 0.2 y 0.4 están en la sección **Pruebas** del programa. Tambi
 
 ## Compilar
 
-Requisitos en Windows: JDK 17 o superior, CMake 3.22+, Ninja y LLVM-MinGW. Para Android, además, SDK y NDK. Sin ellos se compila solo la parte de Windows.
+Requisitos en Windows: JDK 22 o superior, CMake 3.22+, Ninja y LLVM-MinGW. Para Android, además, SDK y NDK. Sin ellos se compila solo la parte de Windows.
 
 ```powershell
 # Motor nativo, herramientas y pruebas de C++

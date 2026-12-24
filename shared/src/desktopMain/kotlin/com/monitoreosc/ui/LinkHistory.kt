@@ -33,7 +33,7 @@ import com.monitoreosc.server.deviceLevel
 import com.monitoreosc.server.networkLevel
 import java.util.Locale
 
-val LinkLevel.color: Color get() = when (this) { LinkLevel.Good -> Msc.signal; LinkLevel.Fair -> Msc.solo; LinkLevel.Bad -> Msc.mute }
+val LinkLevel.color: Color get() = when (this) { LinkLevel.Good -> StagePalette.MeterLow; LinkLevel.Fair -> StagePalette.MeterMid; LinkLevel.Bad -> StagePalette.MeterPeak }
 
 private const val STEP_MS = 5000L
 private const val BARS = (LinkMonitor.HISTORY_MS / STEP_MS).toInt()
@@ -64,7 +64,7 @@ private fun Strip(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Dot(level.color)
-            Text(label, fontSize = 15.sp, color = Msc.text, fontWeight = FontWeight.SemiBold)
+            Text(label, fontSize = 15.sp, color = Msc.critical, fontWeight = FontWeight.SemiBold)
             Text(level.label, fontSize = 15.sp, color = Msc.muted)
         }
         val bad = bars.count { it.isNotEmpty() && levelOf(it) == LinkLevel.Bad }
@@ -84,7 +84,7 @@ private fun Strip(
         ) {
             val slot = size.width / BARS
             val width = (slot - 2.dp.toPx()).coerceAtLeast(1f)
-            drawLine(Msc.line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+            drawRoundRect(StagePalette.MeterBlack, cornerRadius = CornerRadius(6.dp.toPx()))
             bars.forEachIndexed { i, samples ->
                 if (i == pointed) drawRect(Msc.raised, Offset(i * slot, 0f), Size(slot, size.height))
                 val l = if (samples.isEmpty()) null else levelOf(samples)
