@@ -126,6 +126,22 @@ Equipo: Windows x64, AMD Ryzen 7 7735HS (16 GB RAM), LLVM-MinGW `clang++ 23.1.7`
 - Los originales y el programa que los dibuja están fuera del repositorio, en `Prueba/marca`. Aquí quedan `desktopApp/icono` (ejecutable e instalador), `resources/icono` (ventana, un PNG por tamaño), `BrandMark.kt` (barra lateral), los vectores de Android y `web/favicon.ico` e `icono.png`.
 - En la barra lateral los audífonos siguen poniéndose verdes mientras sale sonido. Hasta 24 px se usa una versión sin letras.
 
+## D-020 — Una congelación suelta no agranda el colchón (2026-12-24)
+- **Problema, visto en un teléfono real:** la red se congeló unos 100 ms y el colchón pasó de 24 a 131 ms durante 4 minutos. Al destrabarse, los paquetes atrasados llegan de golpe. El sonido volvía con los primeros, el resto quedaba como retraso y el programa lo recordaba como un bache de la red.
+- **Medir solo a la red:** el bache ya no se mide en el colchón, que cambia cuando el sonido espera o salta. Se compara la última trama recibida con un reloj que avanza siempre.
+- **Volver al mismo punto:** después de un corte, el sonido sigue donde iría si no se hubiera cortado. Lo que llega tarde se descarta.
+- **Qué se recuerda (cambia D-006):** la variación de hasta 20 ms cuenta siempre. Una congelación mayor ya cortó el sonido, y agrandar el colchón solo sirve si se repite. Dos en menos de 10 s lo agrandan mientras dura esa mala racha. Para que se quede agrandado hacen falta tres rachas distintas en «Mínimo retraso» y «Equilibrado», y una sola en «Sin cortes». Las de más de 100 ms no cuentan, porque ningún colchón razonable las cubre.
+- **Por qué se cuentan rachas y no congelaciones:** en el teléfono, una sola mala racha del WiFi sumó más de tres congelaciones y dejó el colchón cerca de 96 ms durante más de 3 minutos.
+- **En simulación, contra el colchón anterior:** con una congelación de 40 a 90 ms cada 100 s, el colchón medio baja de 55 a 26 ms y hay 6.2 cortes en vez de 4.8 en 10 minutos. En una mala racha de 8 s, los dos cortan 3.6 veces.
+- **Al entrar:** se escucha la red 100 ms antes de sonar, y durante 30 s se supone un bache de 15 ms. Cuesta unos 10 ms más de retraso en ese medio minuto si la red es perfecta.
+- **Límite aceptado:** con una o dos congelaciones sueltas en 4 minutos se oyen esos cortes. Quien prefiera más retraso a cambio de menos cortes tiene «Sin cortes».
+
+## D-021 — «Desconectar» deja fuera al músico (2026-12-24)
+- **Decisión:** a quien saca el técnico, el servidor le contesta 403 («El técnico te desconectó») y su app vuelve a la pantalla de entrada. Antes recibía el mismo 401 que una sesión vencida, y la app volvía a entrar sola en 0.25 s.
+- **Puede volver** cuando toque Entrar, con su mezcla intacta. Para impedirlo hay que cambiar el PIN.
+- **Borrar músico** hace lo mismo. Antes reaparecía al instante con una mezcla nueva.
+- **Reiniciar el servidor no saca a nadie:** esas sesiones siguen recibiendo 401 y vuelven solas. La app 0.10.0 y la página web también obedecen el 403.
+
 ## M-001 — Mediciones de la versión 0.9.0 (2026-12-22)
 Mismo equipo que M-000. Todo se midió **dentro de una sola PC**, sin WiFi, consola ni teléfonos.
 
@@ -174,3 +190,25 @@ Misma PC. Banda de demostración sonando y tres músicos de prueba en modo solo 
 - **Pruebas:** 121 comprobaciones de C++ y 65 pruebas de Kotlin, sin fallos.
 - **Página web:** probada en un navegador de escritorio en 360 × 640, 393 × 852, acostada y en 1920 × 960.
 - **Sin comprobar:** el aspecto y el consumo en un teléfono Android real. Se compiló el APK y se dibujaron sus pantallas en la PC en cuatro tamaños.
+
+## M-004 — La 0.10.1 en un teléfono real (2026-12-24)
+Galaxy A34 5G con Android 17, por su altavoz. Teléfono y PC en el mismo WiFi de casa, banda de demostración y colchón «Equilibrado». Las congelaciones se provocaron con un intermediario que retiene los paquetes el tiempo exacto y luego los suelta de golpe.
+
+**Una congelación suelta.** Colchón en ms: antes, máximo después y a los 8 s. Cada caso es una sola medición.
+
+| Congelación | 0.10.0 | 0.10.1 |
+|---|---|---|
+| 110 ms | 25.9 → 65.0 → 38.8 | 21.3 → 21.3 → 21.1 |
+| 140 ms | 17.2 → 104.0 → 92.5 | 22.2 → 23.2 → 22.8 |
+| 180 ms | 24.6 → 71.9 → 50.7 | 21.1 → 27.1 → 25.0 |
+| 200 ms | 26.7 → 26.5 → 26.5 | 22.5 → 23.1 → 23.1 |
+| 260 ms | 11.2 → 55.8 → 49.4 | 22.7 → 24.0 → 23.5 |
+
+- La columna 0.10.1 se midió antes del último ajuste, que solo cambió cómo se cuentan las rachas. Con la versión final se repitió la de 140 ms: 21.3 → 28.4, con otras congelaciones del WiFi en esos mismos segundos.
+- **Mala racha de 8 congelaciones de 85 ms en 6 s:** el colchón subió a unos 100 ms, con 6 cortes en total, y volvió a 21 ms a los 22 s.
+- **Al entrar:** 6 entradas seguidas sin cortes. Con la 0.10.0 hubo microcorte en 4 de 6.
+- **4 minutos seguidos:** mediana de 25.3 ms y 2 cortes, los dos en un mismo tropiezo del WiFi. Ningún tropiezo del teléfono.
+- **Retraso de salida del teléfono:** unos 44 ms por el altavoz, según Android. No cumple la meta de 20 ms.
+- **Los otros cuatro arreglos** se comprobaron en pantalla: «Desconectar» lo deja fuera y vuelve al tocar Entrar con su mezcla intacta, tras apagar y encender el WiFi el aviso «sin control» ya no estaba en la primera lectura de la pantalla, unos 3 s después de volver el sonido, los medidores se apagan sin señal y la invitación del QR se ve aunque estuviera midiendo.
+- **Pruebas automáticas:** 105 comprobaciones del motor, 39 del servidor y 69 pruebas de Kotlin, sin fallos.
+- **Sin comprobar:** audífonos de cable, PC por cable de red, consola real y varios teléfonos a la vez.

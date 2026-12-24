@@ -13,6 +13,7 @@ constexpr double kMaxCorrection = 0.004;
 constexpr int64_t kForeignJump = 4000; // 10 s de tramas: es otra sesión, no un corte
 constexpr float kFadeOutStep = 1.0f / 240.0f; // 5 ms
 constexpr float kFadeInStep = 1.0f / 480.0f;  // 10 ms
+constexpr int32_t kMaxFreezesToTrust = 4;
 
 double besselI0(double x) {
     double sum = 1.0, term = 1.0;
@@ -53,13 +54,17 @@ void PlayoutBuffer::configure(int32_t outputRate, const PlayoutTuning &tuning) {
     mInCount = kHalf;
     mInPos = static_cast<double>(kHalf - 1);
     mGain = mGainTarget = 0.0f;
-    mDipCount = mDipPos = 0;
+    mDipCount = mDipPos = mWindows = 0;
+    mFreezeCount = mFreezePos = 0;
+    mWorst = kStartDip;
+    forgetNetwork();
     enterPriming();
 }
 
 void PlayoutBuffer::setTuning(const PlayoutTuning &t) {
     mMargin.store(std::clamp(t.marginFrames, 0.0f, 20.0f), std::memory_order_relaxed);
     mHoldSeconds.store(std::clamp(t.holdSeconds, 5, kMaxHoldSeconds), std::memory_order_relaxed);
+    mFreezesToTrust.store(std::clamp(t.freezesToTrust, 1, kMaxFreezesToTrust), std::memory_order_relaxed);
 }
 
 // ---------------------------------------------------------------- hilo de red
@@ -113,6 +118,10 @@ void PlayoutBuffer::pushPacket(const WirePacketHeader &hdr, const uint8_t *curr,
 
 // -------------------------------------------------------------- hilo de audio
 
+bool PlayoutBuffer::hasSlot(int64_t seq) const {
+    return mSlots[static_cast<size_t>(seq % kSlots)].seq.load(std::memory_order_acquire) == seq;
+}
+
 bool PlayoutBuffer::readSlot(int64_t seq) {
     Slot &s = mSlots[static_cast<size_t>(seq % kSlots)];
     if (s.seq.load(std::memory_order_acquire) != seq) return false;
@@ -126,20 +135,67 @@ bool PlayoutBuffer::readSlot(int64_t seq) {
 
 void PlayoutBuffer::enterPriming() {
     mPlaying = false;
-    mPrimeFrom = -1;
     mRun = 0;
     mGainTarget = 0.0f;
     mAheadSum = 0.0;
     mAheadCount = 0;
-    mAheadMin = kSlots;
-    mFetches = 0;
+    mHeardLast = -1;
+    mHeard = mWaited = mSilent = 0;
     mPlayingFlag.store(false, std::memory_order_relaxed);
 }
 
-int32_t PlayoutBuffer::primeFrames() const {
-    if (mDipCount == 0) return 4; // 10 ms hasta conocer la red
-    const float worst = *std::max_element(mDips.begin(), mDips.begin() + mDipCount);
-    return std::clamp(static_cast<int32_t>(std::ceil(mMargin.load(std::memory_order_relaxed) + worst)) + 1, 2, 48);
+/** El nivel de antes ya no vale: otra sesión, u otro camino en la red. Los baches recordados sí. */
+void PlayoutBuffer::forgetNetwork() {
+    mLevelKnown = false;
+    mLevelSum = 0.0;
+    mLevelCount = 0;
+    mFreezeDepth = 0.0f;
+}
+
+double PlayoutBuffer::targetFrames() const {
+    return static_cast<double>(mMargin.load(std::memory_order_relaxed)) + mWorst;
+}
+
+/** Decide si ya se puede sonar y desde qué trama. Se llama una vez por trama pedida en silencio. */
+bool PlayoutBuffer::readyToPlay(int64_t highest) {
+    if (++mSilent > kWindowFetches) forgetNetwork(); // tras 1 s en silencio la red pudo cambiar
+    const double level = static_cast<double>(highest - mClock);
+
+    if (mLevelKnown) {
+        // Ya se conocía la red: se retoma donde iría el sonido sin el corte. Mientras lo atrasado
+        // sigue llegando, la trama más nueva está por detrás de ese punto y se espera.
+        const double target = targetFrames();
+        const int64_t plan = mClock + std::llround(mLevel - target);
+        if (plan >= 0 && static_cast<double>(highest - plan) >= std::ceil(target * 0.5) && hasSlot(plan) && hasSlot(plan + 1)) {
+            mNext = plan;
+            return true;
+        }
+    }
+
+    const int64_t step = highest - mHeardLast;
+    const bool first = mHeardLast < 0;
+    mHeardLast = highest;
+    if (first || (step == 0 && mWaited == 0)) return false; // todavía no llega nada nuevo
+    ++mWaited;
+    // Una ráfaga, o un paquete suelto en plena congelación, todavía no son el ritmo normal.
+    if (step < 0 || step > kMaxConcealRun || level < mHeardMax - kFreezeDip) mHeard = 0;
+    if (mHeard == 0) {
+        mHeardSum = 0.0;
+        mHeardMin = mHeardMax = level;
+    }
+    ++mHeard;
+    mHeardSum += level;
+    mHeardMin = std::min(mHeardMin, level);
+    mHeardMax = std::max(mHeardMax, level);
+    if (mHeard < kListenFetches && mWaited < kMaxListenFetches) return false;
+
+    forgetNetwork();
+    mLevel = mHeardSum / mHeard;
+    mLevelKnown = true;
+    mWorst = std::max(mWorst, static_cast<float>(std::min(mLevel - mHeardMin, static_cast<double>(kFreezeDip))));
+    mNext = mClock + std::llround(mLevel - targetFrames());
+    mNext = std::clamp(mNext, std::max<int64_t>(0, highest - kSlots / 2), highest);
+    return true;
 }
 
 void PlayoutBuffer::decodeCurrent(float *dst) {
@@ -187,51 +243,125 @@ void PlayoutBuffer::conceal(float *dst) {
     mBlendNext = true;
 }
 
-void PlayoutBuffer::closeWindow() {
-    if (mAheadCount < kWindowFetches / 2) return;
-    const double avg = mAheadSum / mAheadCount;
-    const auto dip = static_cast<float>(std::clamp(avg - mAheadMin, 0.0, 40.0));
-    const int32_t hold = mHoldSeconds.load(std::memory_order_relaxed);
-    if (mDipPos >= hold) mDipPos = 0;
-    mDips[mDipPos] = dip;
-    mDipPos = (mDipPos + 1) % hold;
-    mDipCount = std::min(std::max(mDipCount, mDipPos == 0 ? hold : mDipPos), hold);
-
-    const float worst = *std::max_element(mDips.begin(), mDips.begin() + mDipCount);
-    const double target = mMargin.load(std::memory_order_relaxed) + worst;
-    double error = avg - target;
-    if (error > 8.0) {
-        // Demasiado retraso acumulado para recuperarlo por velocidad: se salta con fundido.
-        const auto jump = static_cast<int64_t>(error);
-        conceal(mBlend.data());
-        mBlendNext = true;
-        mNext += jump;
-        error -= static_cast<double>(jump);
+/** Sigue cada congelación desde que la red se atrasa más de lo normal hasta que se pone al día. */
+void PlayoutBuffer::watchFreeze(double level) {
+    const double behind = mLevel - level;
+    if (behind > kFreezeDip) {
+        mFreezeDepth = std::max(mFreezeDepth, static_cast<float>(behind));
+        mFrozeInWindow = true;
+    } else if (mFreezeDepth > 0.0f && behind <= std::clamp(targetFrames() * 0.5, 4.0, 6.0)) {
+        if (mFreezeDepth <= kUselessDip) {
+            mFreezes[static_cast<size_t>(mFreezePos)] = {mClock, mFreezeDepth};
+            mFreezePos = (mFreezePos + 1) % kMaxFreezes;
+            mFreezeCount = std::min(mFreezeCount + 1, kMaxFreezes);
+            updateWorst(); // ya: al retomar el sonido se usa el colchón nuevo
+        }
+        mFreezeDepth = 0.0f;
     }
-    mCorrectionTarget = std::clamp(0.001 * error, -kMaxCorrection, kMaxCorrection);
-    mBufferMs.store(static_cast<float>((avg + 1.0) * kFrameMs), std::memory_order_relaxed);
-    mTargetMs.store(static_cast<float>((target + 1.0) * kFrameMs), std::memory_order_relaxed);
+}
+
+/**
+ * Profundidad que se alcanzó al menos `times` veces en los últimos `seconds`; 0 si no hubo tantas.
+ * Las congelaciones que caben en `episodeSeconds` cuentan como una sola, con la más profunda.
+ */
+float PlayoutBuffer::repeatedFreeze(int32_t seconds, int32_t times, int32_t episodeSeconds) const {
+    std::array<float, kMaxFreezesToTrust> largest{}; // de mayor a menor
+    const auto add = [&largest](float depth) {
+        for (float &slot : largest) if (depth > slot) std::swap(depth, slot);
+    };
+    const int64_t since = mClock - static_cast<int64_t>(seconds) * kWindowFetches;
+    const int64_t span = static_cast<int64_t>(episodeSeconds) * kWindowFetches;
+    const int32_t oldest = mFreezeCount == kMaxFreezes ? mFreezePos : 0;
+    int64_t episodeEnd = -1;
+    float deepest = 0.0f;
+    for (int32_t i = 0; i < mFreezeCount; ++i) {
+        const Freeze &f = mFreezes[static_cast<size_t>((oldest + i) % kMaxFreezes)];
+        if (f.at < since) continue;
+        if (f.at >= episodeEnd) {
+            add(deepest);
+            deepest = 0.0f;
+            episodeEnd = f.at + span;
+        }
+        deepest = std::max(deepest, f.depth);
+    }
+    add(deepest);
+    return largest[static_cast<size_t>(times - 1)];
+}
+
+/** Bache que conviene cubrir según lo vivido en los últimos `holdSeconds`. */
+void PlayoutBuffer::updateWorst() {
+    const int32_t trust = mFreezesToTrust.load(std::memory_order_relaxed);
+    mWorst = mDipCount > 0 ? *std::max_element(mDips.begin(), mDips.begin() + mDipCount) : 0.0f;
+    mWorst = std::max(mWorst, repeatedFreeze(mHoldSeconds.load(std::memory_order_relaxed), trust, kStormSeconds));
+    mWorst = std::max(mWorst, repeatedFreeze(kStormSeconds, std::min(trust, kStormFreezes), 0));
+    if (mWindows < kStartWindows) mWorst = std::max(mWorst, kStartDip);
+}
+
+void PlayoutBuffer::closeWindow() {
+    if (mLevelCount >= kWindowFetches / 2) {
+        const double level = mLevelSum / mLevelCount;
+        const auto dip = static_cast<float>(std::max(level - mLevelMin, 0.0));
+        const int32_t hold = mHoldSeconds.load(std::memory_order_relaxed);
+        if (mDipPos >= hold) mDipPos = 0;
+        // Lo que pasa de lo normal ya se cuenta aparte, como congelación.
+        mDips[mDipPos] = dip <= kFreezeDip ? dip : mFrozeInWindow ? 0.0f : kFreezeDip;
+        mDipPos = (mDipPos + 1) % hold;
+        mDipCount = std::min(std::max(mDipCount, mDipPos == 0 ? hold : mDipPos), hold);
+        if (dip <= kFreezeDip) mLevel = level;
+        else if (dip <= kUselessDip) mLevel += 0.1 * (level - mLevel); // el bache baja la media: se sigue despacio
+        ++mWindows;
+        updateWorst();
+    }
+    mLevelSum = 0.0;
+    mLevelCount = 0;
+    mFrozeInWindow = mFreezeDepth > 0.0f;
+
+    if (mAheadCount >= kWindowFetches / 2) {
+        const double avg = mAheadSum / mAheadCount;
+        const double target = targetFrames();
+        double error = avg - target;
+        if (error > 8.0) {
+            // Demasiado retraso acumulado para recuperarlo por velocidad: se salta con fundido.
+            const auto jump = static_cast<int64_t>(error);
+            conceal(mBlend.data());
+            mBlendNext = true;
+            mNext += jump;
+            error -= static_cast<double>(jump);
+        }
+        mCorrectionTarget = std::clamp(0.001 * error, -kMaxCorrection, kMaxCorrection);
+        mBufferMs.store(static_cast<float>((avg + 1.0) * kFrameMs), std::memory_order_relaxed);
+        mTargetMs.store(static_cast<float>((target + 1.0) * kFrameMs), std::memory_order_relaxed);
+    }
     mAheadSum = 0.0;
     mAheadCount = 0;
-    mAheadMin = kSlots;
 }
 
 void PlayoutBuffer::fetchFrame(float *dst) {
     const int32_t epoch = mEpoch.load(std::memory_order_acquire);
     if (epoch != mSeenEpoch) {
         mSeenEpoch = epoch;
+        forgetNetwork();
         enterPriming();
     }
     const int64_t highest = mHighest.load(std::memory_order_acquire);
 
+    ++mClock;
+    if (mLevelKnown && highest >= 0) {
+        const auto level = static_cast<double>(highest - mClock);
+        mLevelMin = mLevelCount == 0 ? level : std::min(mLevelMin, level);
+        mLevelSum += level;
+        mLevelCount++;
+        watchFreeze(level);
+    }
+    if (++mFetches >= kWindowFetches) {
+        mFetches = 0;
+        closeWindow();
+    }
+
     if (!mPlaying) {
         std::memset(dst, 0, sizeof(float) * kFrame * 2);
         mGain = 0.0f;
-        if (highest < 0) return;
-        if (mPrimeFrom < 0 || highest < mPrimeFrom) mPrimeFrom = highest;
-        const int32_t need = primeFrames();
-        if (highest - mPrimeFrom + 1 < need) return;
-        mNext = highest - need + 1;
+        if (highest < 0 || !readyToPlay(highest)) return;
         mPlaying = true;
         mBlendNext = false;
         mDecoder.resetDecoder();
@@ -250,7 +380,6 @@ void PlayoutBuffer::fetchFrame(float *dst) {
     if (ahead >= 0) {
         mAheadSum += static_cast<double>(ahead);
         mAheadCount++;
-        mAheadMin = std::min(mAheadMin, static_cast<int32_t>(ahead));
     }
 
     if (ahead >= 0 && readSlot(mNext)) {
@@ -269,7 +398,6 @@ void PlayoutBuffer::fetchFrame(float *dst) {
         } else {
             // La trama aún puede llegar: no se avanza, y el colchón crece justo lo que faltó.
             mLate.fetch_add(1, std::memory_order_relaxed);
-            mAheadMin = std::min(mAheadMin, -mRun);
         }
         if (mRun >= 3) mGainTarget = 0.0f;
     }
@@ -281,14 +409,7 @@ void PlayoutBuffer::fetchFrame(float *dst) {
         dst[i * 2 + 1] *= mGain;
     }
 
-    if (mRun > kMaxConcealRun) {
-        enterPriming();
-        return;
-    }
-    if (++mFetches >= kWindowFetches) {
-        mFetches = 0;
-        closeWindow();
-    }
+    if (mRun > kMaxConcealRun) enterPriming();
 }
 
 void PlayoutBuffer::render(float *out, int32_t frames, int32_t channels) {

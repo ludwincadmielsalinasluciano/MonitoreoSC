@@ -77,8 +77,12 @@ class EndToEndTest {
             session.edit(MixEdit.master(session.ui.value.mix.master.copy(level = 0.75f)))
             until("vuelve el sonido", 1500) { mixPeak() > 0.02f }
 
-            // Reiniciar el motor no obliga al músico a hacer nada.
+            // Sin señal, los medidores de los canales se apagan en vez de quedarse encendidos.
+            until("medidores encendidos") { NativeClient.meters().any { it > 0.01f } }
             hub.stop()
+            until("medidores apagados", 1500) { NativeClient.meters().let { m -> m.isNotEmpty() && m.all { it == 0f } } }
+
+            // Reiniciar el motor no obliga al músico a hacer nada.
             assertTrue(hub.start(), hub.state.value.message)
             val before = NativeClient.stats().framesPlayed
             until("sonar tras reiniciar") { NativeClient.stats().framesPlayed > before + 400 }

@@ -8,9 +8,26 @@ import com.monitoreosc.musician.LinkStatus
 import com.monitoreosc.musician.ServerAddress
 import com.monitoreosc.net.ControlClient
 import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Dibuja todas las pantallas sin abrir ventanas. Las imágenes quedan en shared/build/pantallas. */
 class ScreensTest {
+    @Test
+    fun laInvitacionDelQrSeVeAunqueEstuvieraMidiendo() {
+        try {
+            MusicianRuntime.testing.value = true
+            shot("tel-midiendo", 1080, 2200, 2.75f) { MusicianApp() }
+            assertTrue(MusicianRuntime.testing.value)
+            MusicianRuntime.invite(ServerAddress("192.168.0.65"))
+            shot("tel-invitacion", 1080, 2200, 2.75f) { MusicianApp() }
+            assertFalse(MusicianRuntime.testing.value)
+        } finally {
+            MusicianRuntime.testing.value = false
+            MusicianRuntime.invitation.value = null
+        }
+    }
+
     @Test
     fun todasLasPantallasSeDibujan() = ScreenBand().use { band ->
         val server = band.server; val hub = band.hub; val engine = band.engine; val session = band.session; val port = band.port

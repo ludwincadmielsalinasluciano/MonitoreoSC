@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readInvitation(intent: Intent?) {
-        intent?.data?.toString()?.let { MusicianSession.parseAddress(it) }?.let { MusicianRuntime.invitation.value = it }
+        intent?.data?.toString()?.let { MusicianSession.parseAddress(it) }?.let(MusicianRuntime::invite)
     }
 
     private fun requestNotifications() {

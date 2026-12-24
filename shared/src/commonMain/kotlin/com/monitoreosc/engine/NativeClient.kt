@@ -1,10 +1,13 @@
 package com.monitoreosc.engine
 
-/** Cuánto arriesga el colchón. Más segundos de memoria = menos cortes y un poco más de retraso. */
-enum class LatencyProfile(val label: String, val hint: String, val marginFrames: Float, val holdSeconds: Int) {
-    Fast("Mínimo retraso", "Para redes muy buenas", 1f, 45),
-    Balanced("Equilibrado", "Recomendado", 1.5f, 240),
-    Safe("Sin cortes", "Para WiFi saturado", 4f, 900);
+/**
+ * Cuánto arriesga el colchón. Más segundos de memoria = menos cortes y un poco más de retraso.
+ * `freezes` son las veces que la red debe congelarse en ese tiempo para aceptar más retraso.
+ */
+enum class LatencyProfile(val label: String, val hint: String, val marginFrames: Float, val holdSeconds: Int, val freezes: Int) {
+    Fast("Mínimo retraso", "Para redes muy buenas", 1f, 45, 3),
+    Balanced("Equilibrado", "Recomendado", 1.5f, 240, 3),
+    Safe("Sin cortes", "Para WiFi saturado", 4f, 900, 1);
 
     companion object {
         /** null si está vacío o viene de una versión que tiene otros nombres. */
@@ -51,7 +54,7 @@ object NativeClient {
         ip: String, port: Int, token: Long, deviceId: String, bufferFrames: Int, exclusive: Boolean, profile: LatencyProfile,
     ): Int {
         if (!NativeEngine.isAvailable()) return -3
-        return nativeStart(ip, port, token, deviceId, bufferFrames, exclusive, profile.marginFrames, profile.holdSeconds)
+        return nativeStart(ip, port, token, deviceId, bufferFrames, exclusive, profile.marginFrames, profile.holdSeconds, profile.freezes)
     }
 
     fun stop() {
@@ -59,7 +62,7 @@ object NativeClient {
     }
 
     fun setProfile(profile: LatencyProfile) {
-        if (NativeEngine.isAvailable()) nativeSetTuning(profile.marginFrames, profile.holdSeconds)
+        if (NativeEngine.isAvailable()) nativeSetTuning(profile.marginFrames, profile.holdSeconds, profile.freezes)
     }
 
     fun setVolume(gain: Float) {
@@ -83,10 +86,10 @@ object NativeClient {
 
     @JvmStatic private external fun nativeStart(
         ip: String, port: Int, token: Long, deviceId: String, bufferFrames: Int, exclusive: Boolean,
-        marginFrames: Float, holdSeconds: Int,
+        marginFrames: Float, holdSeconds: Int, freezes: Int,
     ): Int
     @JvmStatic private external fun nativeStop()
-    @JvmStatic private external fun nativeSetTuning(marginFrames: Float, holdSeconds: Int)
+    @JvmStatic private external fun nativeSetTuning(marginFrames: Float, holdSeconds: Int, freezes: Int)
     @JvmStatic private external fun nativeSetVolume(gain: Float)
     @JvmStatic private external fun nativeReadStats(): DoubleArray
     @JvmStatic private external fun nativeReadMeters(): FloatArray

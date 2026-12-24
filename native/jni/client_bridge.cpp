@@ -15,7 +15,7 @@ extern "C" {
 JNIEXPORT jint JNICALL
 Java_com_monitoreosc_engine_NativeClient_nativeStart(JNIEnv *env, jclass, jstring ip, jint port, jlong token,
                                                      jstring deviceId, jint bufferFrames, jboolean exclusive,
-                                                     jfloat marginFrames, jint holdSeconds) {
+                                                     jfloat marginFrames, jint holdSeconds, jint freezes) {
     ClientConfig c;
     c.serverIp = jni::toUtf8(env, ip);
     c.serverPort = static_cast<uint16_t>(port);
@@ -25,16 +25,19 @@ Java_com_monitoreosc_engine_NativeClient_nativeStart(JNIEnv *env, jclass, jstrin
     c.exclusive = exclusive == JNI_TRUE;
     c.tuning.marginFrames = marginFrames;
     c.tuning.holdSeconds = holdSeconds;
+    c.tuning.freezesToTrust = freezes;
     return client().start(c);
 }
 
 JNIEXPORT void JNICALL Java_com_monitoreosc_engine_NativeClient_nativeStop(JNIEnv *, jclass) { client().stop(); }
 
 JNIEXPORT void JNICALL
-Java_com_monitoreosc_engine_NativeClient_nativeSetTuning(JNIEnv *, jclass, jfloat marginFrames, jint holdSeconds) {
+Java_com_monitoreosc_engine_NativeClient_nativeSetTuning(JNIEnv *, jclass, jfloat marginFrames, jint holdSeconds,
+                                                         jint freezes) {
     PlayoutTuning t;
     t.marginFrames = marginFrames;
     t.holdSeconds = holdSeconds;
+    t.freezesToTrust = freezes;
     client().setTuning(t);
 }
 

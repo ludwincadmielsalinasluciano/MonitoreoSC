@@ -295,8 +295,9 @@ class HelperTest {
             assertTrue((0..7).all { mixOf(2).sends[it].level == if (it == 3) 0.6f else 0.3f }, "lo suyo no se mezcló con lo de Ana")
             assertNull(mixOf(2).layout)
 
-            // La PC lo saca un momento: vuelve a entrar y sigue con la misma mezcla.
-            hub.kick(id(2))
+            // Se vence su sesión: vuelve a entrar solo y sigue con la misma mezcla.
+            val token = engine.tokens[hub.state.value.seatOf(id(2))]!!
+            ControlClient("127.0.0.1", port).apply { this.token = token.toULong().toString(16).padStart(16, '0') }.leave()
             until("seguir ayudando") { hub.state.value.sessions[id(2)]?.helping == id(1) && ui().state.personName == "Ana" }
 
             hub.setHelper(id(2), false)

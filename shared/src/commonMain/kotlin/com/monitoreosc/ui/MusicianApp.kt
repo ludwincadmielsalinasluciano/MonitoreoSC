@@ -73,6 +73,15 @@ object MusicianRuntime {
 
     /** Dirección recibida al abrir la app desde el QR. */
     val invitation = MutableStateFlow<ServerAddress?>(null)
+
+    /** Está abierta «Medir este teléfono». */
+    val testing = MutableStateFlow(false)
+
+    /** Llegó un QR: se muestra la entrada, aunque el músico estuviera midiendo. */
+    fun invite(server: ServerAddress) {
+        invitation.value = server
+        testing.value = false
+    }
 }
 
 @Composable
@@ -83,15 +92,15 @@ fun MusicianApp(chooseOutput: Boolean = false) {
     val backdrop = if (chooseOutput) Modifier.fillMaxSize() else Modifier.fillMaxSize().stageAmbient()
     FittedScreen(backdrop.safeDrawingPadding(), if (chooseOutput) { _, _ -> 1f } else ::handScale) {
         val lying = maxHeight < 480.dp && maxWidth > maxHeight
-        var testing by remember { mutableStateOf(false) }
+        val testing by MusicianRuntime.testing.collectAsState()
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             when {
                 ui.inMixer -> MusicianMixer(session, ui, lying)
                 testing -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuietButton("Volver", { testing = false })
+                    QuietButton("Volver", { MusicianRuntime.testing.value = false })
                     DiagnosticsScreen(Modifier.weight(1f))
                 }
-                else -> ConnectScreen(session, ui, chooseOutput) { testing = true }
+                else -> ConnectScreen(session, ui, chooseOutput) { MusicianRuntime.testing.value = true }
             }
         }
     }

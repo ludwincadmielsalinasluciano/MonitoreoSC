@@ -235,10 +235,12 @@ async function connect(){
       // Al apagarse la pantalla se vuelve a entrar: quien estaba ayudando sigue con la misma mezcla.
       if(state&&state.person)await call('POST','/assist',{person:state.person}).catch(()=>{})
       if(pending.size)flush()
+      let lost=false
       while(mine===session){
         let s
-        try{s=await call('GET','/state?rev='+rev,null,15000)}
-        catch(e){if(e.status)throw e;status('Se perdió la conexión. Reintentando…','var(--next)');await wait(800);continue}
+        // Tras un corte se pide todo: con `rev` el servidor esperaría un cambio y el aviso no se quitaría.
+        try{s=await call('GET','/state?rev='+(lost?0:rev),null,15000);lost=false}
+        catch(e){if(e.status)throw e;lost=true;status('Se perdió la conexión. Reintentando…','var(--next)');await wait(800);continue}
         if(mine!==session)return
         if(s.rev<ackRev)continue
         const other=(state&&state.person||'')!==s.person
@@ -435,9 +437,10 @@ function paint(){
 const pos=p=>p<=.001?0:Math.min(1,Math.max(0,(20*Math.log10(p)+60)/60))
 // Mueve la tapa negra del medidor.
 function bar(m,p){m.style.transform='scaleX('+(1-pos(p))+')'}
+function levels(m){rows.forEach(r=>r.meter&&bar(r.meter,m.inputs[r.index]||0));masterRow&&bar(masterRow.meter,m.output)}
 async function meters(){
   for(;;){
-    if(token&&!document.hidden&&!$('mixer').hidden){try{const m=await call('GET','/meters',null,1500);rows.forEach(r=>r.meter&&bar(r.meter,m.inputs[r.index]||0));masterRow&&bar(masterRow.meter,m.output)}catch(_){}}
+    if(token&&!document.hidden&&!$('mixer').hidden){try{levels(await call('GET','/meters',null,1500))}catch(_){levels({inputs:[],output:0})}}
     await wait(150)
   }
 }

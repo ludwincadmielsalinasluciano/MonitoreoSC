@@ -247,17 +247,21 @@ class MusicianSession(
 
     /** Recibe los cambios del servidor. Un corte de red se reintenta con el mismo token, sin tocar el audio. */
     private suspend fun follow(c: ControlClient) {
+        var lost = false
         while (currentCoroutineContext().isActive) {
             val state = try {
-                withContext(Dispatchers.IO) { c.state(rev) }
+                // Tras un corte se pide todo: con `rev` el servidor esperaría un cambio y el aviso no se quitaría.
+                withContext(Dispatchers.IO) { c.state(if (lost) 0 else rev) }
             } catch (e: ControlException) {
                 throw e
             } catch (_: IOException) {
                 if (!currentCoroutineContext().isActive) return
+                lost = true
                 _ui.update { it.copy(status = LinkStatus.Reconnecting, message = LOST) }
                 delay(700)
                 continue
             }
+            lost = false
             if (!currentCoroutineContext().isActive) return
             val locked = lockedChannels(state)
             val shared = sharedGroups(state)
@@ -321,7 +325,10 @@ class MusicianSession(
         while (currentCoroutineContext().isActive) {
             runCatching { withContext(Dispatchers.IO) { c.meters() } }
                 .onSuccess { remoteMeters = it }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    remoteMeters = null
+                }
             delay(150)
         }
     }

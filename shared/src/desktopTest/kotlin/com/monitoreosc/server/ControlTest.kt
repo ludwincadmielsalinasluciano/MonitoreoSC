@@ -356,8 +356,8 @@ class ControlTest {
         session.edit(MixEdit(MixEdit.RESET)); session.edit(MixEdit.level(1, 0.5f))
         until("reinicio ordenado") { hub.state.value.show.musicians.single().mix.sends.let { !it[2].mute && it[1].level == 0.5f && it[3].level == 0.6f } }
 
-        // El técnico lo saca: la app vuelve a entrar sola con otro token.
-        hub.kick(id(1))
+        // La sesión se vence en el servidor: la app vuelve a entrar sola con otro token.
+        client().apply { token = receiver.starts[0].toULong().toString(16).padStart(16, '0') }.leave()
         until("volver a entrar") { receiver.starts.size == 2 && ui().status == LinkStatus.Connected }
         assertNotEquals(receiver.starts[0], receiver.starts[1])
 
@@ -371,6 +371,64 @@ class ControlTest {
         assertEquals(2, receiver.starts.size)
         session.disconnect()
         until("liberar el lugar") { hub.state.value.seats.all { it == null } }
+    }
+
+    @Test
+    fun aQuienSacaElTecnicoSeQuedaFueraHastaQueQuieraVolver() {
+        val receiver = FakeReceiver()
+        val session = MusicianSession(scope, receiver, id(1))
+        fun ui(): MusicianUi = session.ui.value
+        session.connect(ServerAddress("127.0.0.1", port), "Ana")
+        until("conectar") { ui().status == LinkStatus.Connected }
+        session.edit(MixEdit.level(2, 0.33f))
+        until("cambio en el servidor") { hub.state.value.show.musicians.single().mix.sends[2].level == 0.33f }
+
+        hub.kick(id(1))
+        until("salir") { ui().status == LinkStatus.Rejected }
+        assertTrue("El técnico te desconectó" in ui().message, ui().message)
+        Thread.sleep(1200) // antes volvía a los 0.25 s
+        assertEquals(LinkStatus.Rejected, ui().status)
+        assertEquals(1, receiver.starts.size)
+        assertTrue(hub.state.value.seats.all { it == null })
+
+        // Si él quiere, vuelve, y su mezcla sigue ahí.
+        session.connect(ServerAddress("127.0.0.1", port), "Ana")
+        until("volver a mano") { ui().status == LinkStatus.Connected }
+        assertEquals(0.33f, ui().mix.sends[2].level)
+
+        // Borrarlo también lo saca: si no, reaparecería enseguida con una mezcla nueva.
+        hub.removeMusician(id(1))
+        until("salir al borrarlo") { ui().status == LinkStatus.Rejected }
+        Thread.sleep(600)
+        assertTrue(hub.state.value.show.musicians.isEmpty())
+    }
+
+    @Test
+    fun aQuienSacaElTecnicoSeLeAvisaAunqueNoEstuvieraEsperando() {
+        val ana = join(1)
+        hub.kick(id(1))
+        for (call in listOf<() -> Any>({ ana.state(0) }, { ana.meters() }, { ana.edit(EditRequest(0, emptyList())) })) {
+            assertFailsWith<ControlException> { call() }.let { assertEquals(403 to "fuera", it.status to it.code) }
+        }
+        assertEquals(1, join(1).state(0).let { hub.state.value.show.musicians.size })
+    }
+
+    @Test
+    fun elAvisoDeCorteSeQuitaEnCuantoVuelveLaRed() {
+        val slow = ControlServer(hub, pollMs = 10_000) // la espera larga de verdad
+        val slowPort = slow.start(0)
+        val session = MusicianSession(scope, FakeReceiver(), id(1))
+        session.connect(ServerAddress("127.0.0.1", slowPort), "Ana")
+        until("conectar") { session.ui.value.status == LinkStatus.Connected }
+        slow.stop()
+        until("avisar del corte") { session.ui.value.status == LinkStatus.Reconnecting }
+        val again = ControlServer(hub, pollMs = 10_000).also { it.start(slowPort) }
+        try {
+            until("quitar el aviso", 3000) { session.ui.value.let { it.status == LinkStatus.Connected && it.message.isEmpty() } }
+        } finally {
+            session.disconnect()
+            again.stop()
+        }
     }
 
     @Test

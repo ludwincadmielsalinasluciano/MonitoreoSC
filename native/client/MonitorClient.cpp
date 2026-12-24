@@ -14,6 +14,7 @@ namespace {
 constexpr uint64_t kKeepAliveUs = 250'000;
 constexpr uint64_t kAudioRetryUs = 500'000;
 constexpr uint64_t kSilentSocketUs = 1'500'000;
+constexpr uint64_t kStaleMetersUs = 500'000;
 
 uint16_t toX10(double v) {
     return static_cast<uint16_t>(std::clamp(v * 10.0, 0.0, 65535.0));
@@ -211,7 +212,9 @@ ClientStats MonitorClient::stats() {
 
 int32_t MonitorClient::readMeters(float *out, int32_t capacity) const {
     const int32_t count = std::min(capacity, mMeterCount.load(std::memory_order_relaxed));
-    for (int32_t i = 0; i < count; ++i) out[i] = decodeMeter(mMeters[i].load(std::memory_order_relaxed));
+    // Sin señal, el último nivel recibido ya no dice nada: se apagan en vez de quedarse encendidos.
+    const bool fresh = monotonicMicros() - mLastPacketUs.load(std::memory_order_relaxed) < kStaleMetersUs;
+    for (int32_t i = 0; i < count; ++i) out[i] = fresh ? decodeMeter(mMeters[i].load(std::memory_order_relaxed)) : 0.0f;
     return count;
 }
 

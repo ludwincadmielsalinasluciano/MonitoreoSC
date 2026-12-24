@@ -2,13 +2,13 @@
 
 Fecha del plan: 2026-12-22. Los apartados 1 a 9 son la propuesta original.
 
-## Avance (2026-12-23, versión 0.10.0)
+## Avance (2026-12-24, versión 0.10.1)
 
 Las fases 1 a 4 están construidas, y también parte de la 5. **Ninguna está "lista" según el criterio de este plan**, porque todas exigen ensayos con equipo real. Se construyó antes de aprobar la Fase 0 a petición del dueño del proyecto, así que el riesgo del apartado 2 sigue abierto.
 
 | Fase | Construido | Falta |
 |---|---|---|
-| 0 | Herramientas de medición | Las cuatro pruebas físicas |
+| 0 | Herramientas de medición y una primera medición en un Galaxy A34 | Las cuatro pruebas físicas completas |
 | 1 | Todo | 60 minutos con 4 teléfonos |
 | 2 | Todo. ASIO comprobado solo con ASIO4ALL | Ensayo con consola real |
 | 3 | Todo | Repetir 16 × 4 en una PC vieja |
@@ -19,7 +19,9 @@ Sobre la nube: si la carpeta Documentos está en OneDrive, los tableros ya se co
 
 La versión 0.10.0 añade ideas del video «Una plática seria sobre STAGEWAVE», de NEFO TUT: grupos propios por músico, ajustar la mezcla de otro desde el teléfono, historial de conexión y cambio del colchón desde la PC. No se incluyó la mezcla inicial hecha con IA, que en el video solo es una idea a futuro. Tampoco el envío de datos de uso a terceros: el informe de conexión se queda en la PC.
 
-Las mediciones están en [docs/DECISIONS.md](docs/DECISIONS.md) (M-001 y M-002).
+La versión 0.10.1 corrige los seis fallos que salieron en la primera prueba con un teléfono real: el retraso que se quedaba alto tras un tropiezo del WiFi, el microcorte al entrar, «Desconectar» que no sacaba a nadie, el aviso «sin control» que tardaba en quitarse, los medidores congelados sin señal y la invitación del QR tapada.
+
+Las mediciones están en [docs/DECISIONS.md](docs/DECISIONS.md) (M-001 a M-004).
 
 ## 1. Qué es
 

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <queue>
@@ -514,23 +515,237 @@ void testPlayout44100() {
     std::printf("[OK] Salida a 44.1 kHz: tono medido %.2f Hz, colchón %.1f ms\n", hz, s.bufferMs);
 }
 
+/** Red de escenario: variación normal y, en los momentos indicados, la antena se congela y suelta todo de golpe. */
+struct FreezingWifi {
+    std::mt19937 rng;
+    std::vector<double> at;
+    double lengthMs = 110.0;
+    explicit FreezingWifi(uint32_t seed) : rng(seed) {}
+    double operator()(double t) {
+        const double base = 1.0 + std::exponential_distribution<double>(1.0 / 0.8)(rng);
+        for (const double start : at) {
+            const double end = start + lengthMs * 0.001;
+            // Lo atrasado sale en fila, a unos 0.2 ms por paquete, y lo nuevo espera su turno detrás.
+            if (t >= start && t < end + 0.1) return std::max(base, (end - t) * 1000.0 + (t - start) * 1000.0 / 2.5 * 0.2);
+        }
+        return base;
+    }
+};
+
+monitoreo::PlayoutTuning balanced() { return {1.5f, 240, 3}; }
+monitoreo::PlayoutTuning safe() { return {4.0f, 900, 1}; }
+
+void testPlayoutIsolatedFreezeKeepsLatency() {
+    for (const double length : {45.0, 70.0, 110.0, 180.0, 260.0}) {
+        FreezingWifi wifi(7);
+        wifi.at = {40.0};
+        wifi.lengthMs = length;
+        NetworkSim sim;
+        sim.tuning = balanced();
+        sim.callbackFrames = 256;
+        sim.seconds = 60.0;
+        sim.delayMs = std::ref(wifi);
+        double before = 0.0, after = 0.0;
+        sim.onStats = [&](double t, const monitoreo::PlayoutStats &s) {
+            if (t < 40.0) before = s.bufferMs;
+            if (t > 43.0) after = std::max(after, s.bufferMs);
+        };
+        const auto s = simulate(sim);
+        check(after < before + 8.0, "Una congelación suelta no deja más retraso");
+        check(s.dropouts <= 2, "Una congelación suelta es un solo corte");
+        std::printf("[OK] Congelación suelta de %.0f ms: colchón %.1f ms antes, %.1f ms como máximo después, %lld cortes\n", length,
+                    before, after, static_cast<long long>(s.dropouts));
+    }
+}
+
+void testPlayoutLoosePacketInsideFreeze() {
+    NetworkSim sim;
+    sim.tuning = balanced();
+    sim.callbackFrames = 256;
+    sim.seconds = 30.0;
+    // 300 ms congelada; en medio se cuela un solo paquete y el resto llega de golpe al final.
+    sim.delayMs = [](double t) { return t >= 15.0 && t < 15.3 && !(t > 15.05 && t < 15.0525) ? (15.3 - t) * 1000.0 + 1.0 : 1.0; };
+    double before = 0.0, after = 0.0, silentUntil = 0.0;
+    sim.onStats = [&](double t, const monitoreo::PlayoutStats &s) {
+        if (t < 15.0) before = s.bufferMs;
+        if (t > 16.5) after = std::max(after, s.bufferMs);
+    };
+    sim.onAudio = [&](double t, const float *x, int32_t n) {
+        float peak = 0.0f;
+        for (int32_t i = 0; i < n; ++i) peak = std::max(peak, std::fabs(x[i * 2]));
+        if (t > 15.1 && peak < 0.01f) silentUntil = t;
+    };
+    const auto s = simulate(sim);
+    check(after < before + 8.0 && s.dropouts <= 2, "Un paquete suelto en plena congelación no engaña al colchón");
+    check(silentUntil < 15.36, "El sonido regresa en cuanto se destraba la red");
+    std::printf("[OK] Paquete suelto en una congelación: colchón %.1f ms antes y %.1f después, %lld cortes, regresa a los %.0f ms\n",
+                before, after, static_cast<long long>(s.dropouts), (silentUntil - 15.3) * 1000.0);
+}
+
+void testPlayoutLearnsRepeatedFreezes() {
+    FreezingWifi wifi(11);
+    for (double t = 10.0; t < 300.0; t += 9.0) wifi.at.push_back(t);
+    wifi.lengthMs = 60.0;
+    NetworkSim sim;
+    sim.tuning = balanced();
+    sim.callbackFrames = 256;
+    sim.seconds = 300.0;
+    sim.delayMs = std::ref(wifi);
+    int64_t early = 0;
+    sim.onStats = [&](double t, const monitoreo::PlayoutStats &s) {
+        if (t < 60.5) early = s.dropouts;
+    };
+    const auto s = simulate(sim);
+    check(s.dropouts == early, "Si la red se congela a cada rato, el colchón crece y deja de cortar");
+    check(early <= 6, "Aprende una red que se congela en unas pocas veces");
+    std::printf("[OK] Congelaciones de 60 ms cada 9 s: %lld cortes al aprender, %lld después, colchón %.1f ms\n",
+                static_cast<long long>(early), static_cast<long long>(s.dropouts - early), s.bufferMs);
+}
+
+void testPlayoutFreezeStorm() {
+    int64_t cuts = 0;
+    double calm = 0.0;
+    for (uint32_t seed = 1; seed <= 8; ++seed) {
+        FreezingWifi wifi(seed);
+        std::uniform_real_distribution<double> gap(0.4, 1.4);
+        for (double t = 10.0; t < 20.0; t += gap(wifi.rng)) wifi.at.push_back(t);
+        wifi.lengthMs = 50.0;
+        NetworkSim sim;
+        sim.tuning = balanced();
+        sim.callbackFrames = 256;
+        sim.seconds = 40.0;
+        sim.delayMs = std::ref(wifi);
+        cuts += simulate(sim).dropouts;
+        // Una sola racha, por fuerte que sea, no deja el retraso alto: así pasó en un teléfono real.
+        FreezingWifi burst(seed + 100);
+        burst.at = {40.0, 40.7, 41.5, 42.1, 43.0, 43.8, 44.9, 45.6};
+        burst.lengthMs = 85.0;
+        sim.seconds = 65.0;
+        sim.delayMs = std::ref(burst);
+        calm = std::max(calm, simulate(sim).bufferMs);
+    }
+    check(cuts <= 8 * 5, "En una mala racha el colchón reacciona a la segunda congelación");
+    check(calm < 24.0, "Pasada la mala racha, el retraso baja en segundos");
+    std::printf("[OK] Mala racha de 10 s: %.1f cortes de media; 20 s después de ocho congelaciones seguidas el colchón está en %.1f ms\n",
+                static_cast<double>(cuts) / 8.0, calm);
+}
+
+void testPlayoutSafeProfileRemembersOneFreeze() {
+    FreezingWifi wifi(13);
+    wifi.at = {40.0, 100.0, 160.0};
+    wifi.lengthMs = 70.0;
+    NetworkSim sim;
+    sim.tuning = safe();
+    sim.callbackFrames = 256;
+    sim.seconds = 200.0;
+    sim.delayMs = std::ref(wifi);
+    int64_t first = 0;
+    sim.onStats = [&](double t, const monitoreo::PlayoutStats &s) {
+        if (t < 60.0) first = s.dropouts;
+    };
+    const auto s = simulate(sim);
+    check(s.dropouts == first, "«Sin cortes» se protege desde la primera congelación");
+    std::printf("[OK] «Sin cortes»: %lld cortes en la primera congelación y %lld en las siguientes, colchón %.1f ms\n",
+                static_cast<long long>(first), static_cast<long long>(s.dropouts - first), s.bufferMs);
+}
+
+void testPlayoutSlowerRouteStillPlays() {
+    NetworkSim sim;
+    sim.tuning = balanced();
+    sim.callbackFrames = 256;
+    sim.seconds = 30.0;
+    sim.delayMs = [](double t) { return t < 10.0 ? 1.0 : t < 20.0 ? 61.0 : 1.0; }; // cambia de antena y luego regresa
+    double after = 0.0, back = 0.0;
+    sim.onStats = [&](double t, const monitoreo::PlayoutStats &s) {
+        if (t > 14.0 && t < 20.0) after = std::max(after, s.bufferMs);
+        if (t > 24.0) back = std::max(back, s.bufferMs);
+    };
+    const auto s = simulate(sim);
+    check(s.playing && s.dropouts <= 2, "Si el camino se vuelve más lento, el sonido regresa solo");
+    check(after < 32.0 && back < 32.0, "Un camino más lento no infla el colchón");
+    std::printf("[OK] Camino 60 ms más lento: %lld cortes, colchón %.1f y %.1f ms\n", static_cast<long long>(s.dropouts), after, back);
+}
+
+void testPlayoutBurstyRoute() {
+    NetworkSim sim;
+    sim.tuning = balanced();
+    sim.callbackFrames = 256;
+    sim.seconds = 120.0;
+    sim.delayMs = [](double t) { return (std::floor(t / 0.06) + 1.0) * 60.0 - t * 1000.0 + 1.0; }; // entrega cada 60 ms
+    int64_t early = 0;
+    sim.onStats = [&](double t, const monitoreo::PlayoutStats &s) {
+        if (t < 20.0) early = s.dropouts;
+    };
+    const auto s = simulate(sim);
+    check(s.playing && s.dropouts == early, "Con un teléfono que recibe a ráfagas, el colchón se adapta y deja de cortar");
+    check(s.bufferMs < 90.0, "Recibir a ráfagas no infla el colchón sin límite");
+    std::printf("[OK] Red que entrega cada 60 ms: %lld cortes en 20 s, %lld después, colchón %.1f ms\n",
+                static_cast<long long>(early), static_cast<long long>(s.dropouts - early), s.bufferMs);
+}
+
+void testPlayoutJoinsWithoutGlitch() {
+    int joins = 0, broken = 0;
+    double slowest = 0.0;
+    for (uint32_t seed = 1; seed <= 200; ++seed) {
+        std::mt19937 rng(seed);
+        std::exponential_distribution<double> tail(1.0 / 0.9);
+        std::uniform_real_distribution<double> u(0.0, 1.0);
+        double stallUntil = 0.0;
+        NetworkSim sim;
+        sim.tuning = balanced();
+        sim.callbackFrames = 256;
+        sim.seconds = 10.0;
+        sim.delayMs = [&](double t) {
+            if (u(rng) < 0.001) stallUntil = t + 0.004 + 0.008 * u(rng);
+            const double base = 1.0 + tail(rng);
+            return t < stallUntil ? std::max(base, (stallUntil - t) * 1000.0 + 0.5) : base;
+        };
+        double sounds = 0.0;
+        sim.onAudio = [&](double t, const float *x, int32_t n) {
+            for (int32_t i = 0; i < n && sounds == 0.0; ++i) if (std::fabs(x[i * 2]) > 0.3f) sounds = t;
+        };
+        const auto s = simulate(sim);
+        ++joins;
+        broken += s.dropouts > 0;
+        slowest = std::max(slowest, sounds);
+    }
+    check(broken * 20 <= joins, "Entrar con WiFi normal casi nunca corta el sonido");
+    check(slowest < 0.5, "Al entrar, el sonido empieza en menos de medio segundo");
+    std::printf("[OK] Entrada con WiFi normal: %d de %d con corte en los primeros 10 s, sonido a los %.0f ms como máximo\n", broken,
+                joins, slowest * 1000.0);
+}
+
 } // namespace
 
-int main() {
-    testClockFollower();
-    testDspAndLimiter();
-    testMonitorMixer();
-    testOpusRoundtrip();
-    testJitterBufferRedundancy();
-    testMixerParameterChangesAreClickFree();
-    testMixerIsolationAndLimiter();
-    testEffectsAreStableAndDecay();
-    testMixerConcurrentControl();
-    testPlayoutCleanNetworkWithDrift();
-    testPlayoutTypicalWifi();
-    testPlayoutOutageFadesAndReturns();
-    testPlayoutServerRestart();
-    testPlayout44100();
+/** Sin argumentos corre todo. Con `2 4` corre la segunda de cuatro partes, para repartirlas entre núcleos. */
+int main(int argc, char **argv) {
+    void (*const tests[])() = {
+        testClockFollower,
+        testDspAndLimiter,
+        testMonitorMixer,
+        testOpusRoundtrip,
+        testJitterBufferRedundancy,
+        testMixerParameterChangesAreClickFree,
+        testMixerIsolationAndLimiter,
+        testEffectsAreStableAndDecay,
+        testMixerConcurrentControl,
+        testPlayoutCleanNetworkWithDrift,
+        testPlayoutTypicalWifi,
+        testPlayoutOutageFadesAndReturns,
+        testPlayoutServerRestart,
+        testPlayout44100,
+        testPlayoutLearnsRepeatedFreezes,
+        testPlayoutIsolatedFreezeKeepsLatency,
+        testPlayoutJoinsWithoutGlitch,
+        testPlayoutSafeProfileRemembersOneFreeze,
+        testPlayoutSlowerRouteStillPlays,
+        testPlayoutBurstyRoute,
+        testPlayoutLoosePacketInsideFreeze,
+        testPlayoutFreezeStorm,
+    };
+    const int part = argc > 2 ? std::atoi(argv[1]) : 1, parts = argc > 2 ? std::max(1, std::atoi(argv[2])) : 1;
+    int index = 0;
+    for (const auto test : tests) if (index++ % parts == part - 1) test();
     std::printf("\nResumen engine_tests: %d comprobaciones, %d fallos.\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

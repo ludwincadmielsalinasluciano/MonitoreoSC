@@ -117,6 +117,8 @@ class MonitorHub(
     private val scheduler = Executors.newSingleThreadScheduledExecutor { Thread(it, "msc-guardado").apply { isDaemon = true } }
 
     private val sessions = HashMap<String, Session>()
+    /** Sesiones que cerró el técnico: su teléfono debe quedarse fuera en vez de volver a entrar solo. */
+    private val dismissed = ArrayDeque<String>()
     private val pinFailures = HashMap<String, PinFailures>()
     private var rev = 1L
     private var layoutRev = 1L
@@ -316,8 +318,7 @@ class MonitorHub(
 
     fun removeMusician(id: String) = lock.withLock {
         sessions.values.filter { it.helping == id }.forEach { setHelping(it, null) }
-        val slot = _state.value.seatOf(id)
-        if (slot >= 0) unseat(slot)
+        dismiss(id)
         setShow(_state.value.show.let { s -> s.copy(musicians = s.musicians.filter { it.id != id }) })
         if (isHelper(id)) updateSettings { it.copy(helpers = it.helpers - id) }
         links.forget(id)
@@ -325,10 +326,9 @@ class MonitorHub(
         bumpLayout()
     }
 
-    /** Saca a un músico de la sesión pero conserva su mezcla. */
+    /** Saca a un músico de la sesión pero conserva su mezcla. Puede volver si toca «Entrar» en su teléfono. */
     fun kick(id: String) = lock.withLock {
-        val slot = _state.value.seatOf(id)
-        if (slot >= 0) unseat(slot)
+        dismiss(id)
         syncCable()
         bumpLayout()
     }
@@ -505,7 +505,7 @@ class MonitorHub(
         var left = TimeUnit.MILLISECONDS.toNanos(waitMs)
         while (latestFor(session) <= seenRev && left > 0 && turn == session.poll && !closed) {
             left = changed.awaitNanos(left)
-            if (sessions[token] !== session) throw expired()
+            if (sessions[token] !== session) throw gone(token)
         }
         session.lastContact = nowMs()
         musicianState(session)
@@ -726,7 +726,10 @@ class MonitorHub(
         }
     }
 
-    private fun session(token: String): Session = sessions[token]?.also { it.lastContact = nowMs() } ?: throw expired()
+    private fun session(token: String): Session = sessions[token]?.also { it.lastContact = nowMs() } ?: throw gone(token)
+
+    private fun gone(token: String) =
+        if (token in dismissed) HubException(403, "fuera", "El técnico te desconectó. Toca Entrar para volver.") else expired()
 
     private fun expired() = HubException(401, "sesion", "La sesión terminó. Vuelve a entrar.")
 
@@ -828,6 +831,13 @@ class MonitorHub(
         return slot
     }
 
+    private fun dismiss(id: String) {
+        dismissed += sessions.values.filter { it.musicianId == id }.map { it.token }
+        while (dismissed.size > MAX_DISMISSED) dismissed.removeFirst()
+        val slot = _state.value.seatOf(id)
+        if (slot >= 0) unseat(slot)
+    }
+
     private fun unseat(slot: Int) {
         dropSessions { it.slot == slot }
         engine.setToken(slot, 0)
@@ -903,6 +913,7 @@ class MonitorHub(
         const val MAX_BANKS = 12
         const val MAX_PROFILES = 64
         const val MAX_PIN_FAILURES = 5
+        private const val MAX_DISMISSED = 64
         const val PIN_WINDOW_MS = 60_000L
         const val CONTACT_TIMEOUT_MS = 15_000L
         const val ERROR_PORT = -11
