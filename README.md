@@ -30,7 +30,7 @@ Monitoreo personal in-ear para bandas e iglesias. Una PC con Windows recibe los 
 
 ## Colores
 
-MonitoreoSC usa la misma paleta de escenario que SecuenciasSC, GuitarraSC y LiveStageHost. Cada color significa una sola cosa en la PC, en el teléfono y en la página web:
+MonitoreoSC usa la misma paleta de escenario que SecuenciasSC, GuitarraSC y PianoSC. Cada color significa una sola cosa en la PC, en el teléfono y en la página web:
 
 | Color | Significa |
 |---|---|

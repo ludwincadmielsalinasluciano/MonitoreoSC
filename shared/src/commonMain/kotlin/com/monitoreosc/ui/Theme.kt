@@ -35,7 +35,7 @@ object Msc {
     val alert = StagePalette.Alert
 
     /**
-     * Un color por grupo; el 0 es "sin grupo". Los mismos ocho de las capas de LiveStageHost: se
+     * Un color por grupo; el 0 es "sin grupo". Los mismos ocho de las capas de PianoSC: se
      * distinguen entre sí y ninguno se confunde con un color de estado.
      */
     val groups = listOf(

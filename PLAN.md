@@ -154,7 +154,7 @@ Partimos de MultitrackApp, en un proyecto separado para no arriesgar SecuenciasS
 
 Hay que crear el envío por red, Opus, el colchón, el descubrimiento de equipos, la puerta, el compresor por canal, la reverb y el delay.
 
-No recomiendo partir de LiveStageHost: JUCE exige publicar el código (AGPL) o aceptar su licencia comercial, y no admite oficialmente el compilador que usas.
+No recomiendo partir de PianoSC: JUCE exige publicar el código (AGPL) o aceptar su licencia comercial, y no admite oficialmente el compilador que usas.
 
 **Licencias.** miniaudio, Oboe y Opus permiten uso comercial gratis. ASIO se ofrece con GPLv3, que obliga a publicar el código, o con la licencia propietaria de Steinberg. Hay que elegir antes de la Fase 2.
 
